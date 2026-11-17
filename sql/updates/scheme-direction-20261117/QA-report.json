@@ -1,0 +1,134 @@
+{
+  "status": "passed",
+  "scope": "isolated MySQL fixture; external helper contract stub",
+  "started_at_epoch": 1794915786.2038968,
+  "checks": [
+    {
+      "name": "fixture tables and helper contract",
+      "status": "passed"
+    },
+    {
+      "name": "baseline attachment views compile with collation-only compatibility repair",
+      "status": "passed"
+    },
+    {
+      "name": "apply backs up both definitions and passes reconciliation",
+      "status": "passed"
+    },
+    {
+      "name": "original column names and order remain a prefix",
+      "status": "passed"
+    },
+    {
+      "name": "read-only delivered query script executes",
+      "status": "passed"
+    },
+    {
+      "name": "direction A exact membership including override and historical copy",
+      "status": "passed"
+    },
+    {
+      "name": "direction B exact membership including common fallback and blank list",
+      "status": "passed"
+    },
+    {
+      "name": "duplicate relations and dictionaries do not multiply rows",
+      "status": "passed"
+    },
+    {
+      "name": "direction A independent hours credits and weeks",
+      "status": "passed"
+    },
+    {
+      "name": "direction B independent hours credits and weeks",
+      "status": "passed"
+    },
+    {
+      "name": "missing helper retained with visible counters",
+      "status": "passed"
+    },
+    {
+      "name": "discipline child modules no longer collapsed and -1 falls back",
+      "status": "passed"
+    },
+    {
+      "name": "practice and project with same code remain distinct modules",
+      "status": "passed"
+    },
+    {
+      "name": "legacy direction fallback ignores null relation",
+      "status": "passed"
+    },
+    {
+      "name": "no direction is an explicit null bucket",
+      "status": "passed"
+    },
+    {
+      "name": "empty direction retains zero total",
+      "status": "passed"
+    },
+    {
+      "name": "NCO unknown module included and actual credits exposed",
+      "status": "passed"
+    },
+    {
+      "name": "schedule only active checked rows and no week conversion",
+      "status": "passed"
+    },
+    {
+      "name": "direction specific credit requirement",
+      "status": "passed"
+    },
+    {
+      "name": "reapply is idempotent with independent backup",
+      "status": "passed"
+    },
+    {
+      "name": "existing backup directory is rejected",
+      "status": "passed"
+    },
+    {
+      "name": "rejected apply preserves existing receipt",
+      "status": "passed"
+    },
+    {
+      "name": "rollback restores original view definitions",
+      "status": "passed"
+    },
+    {
+      "name": "restored definitions match byte for byte",
+      "status": "passed"
+    },
+    {
+      "name": "missing column preflight rejects without DDL",
+      "status": "passed"
+    },
+    {
+      "name": "DDL failure triggers automatic rollback",
+      "status": "passed"
+    },
+    {
+      "name": "failed DDL records automatic rollback success",
+      "status": "passed"
+    },
+    {
+      "name": "automatic rollback restores both definitions",
+      "status": "passed"
+    },
+    {
+      "name": "final apply after recovery",
+      "status": "passed"
+    }
+  ],
+  "source_sha256": {
+    "03-scheme-import.sql": "f247202baaf25864b6451e977723055ddda63fc55d405ac057df97f3c2741741",
+    "02-hours-credits.sql": "b23bec4400fd1c97103b448b39049f13b0fdcc90bc1d6e0ec6a20cbec17000d7",
+    "04-check-and-query.sql": "092dfa992828955c70ae90428a66eb349306988f51f06e7870f47d9b4982ab7c",
+    "deploy.py": "6eeea0d0c4cfe34d2211224f095459d90e6eb23da8793ee4a4213f63a13b7efb",
+    "tests/fixture.sql": "77dcc3bbd5800e14c0ae0f0592597b3583a00b4ec9882bebb6997363fc1b9d75",
+    "tests/verify_mysql.py": "9bb5840d54b9df4d04acb05e3386b70480cf27e0055273ea3446048d888938d6"
+  },
+  "mysql_version": "8.0.45",
+  "ended_at_epoch": 1794915811.0177898,
+  "elapsed_seconds": 24.81389307975769
+}
