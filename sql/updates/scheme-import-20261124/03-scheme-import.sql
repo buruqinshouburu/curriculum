@@ -72,17 +72,22 @@ dict_values AS (
              CONVERT(dict_value USING utf8mb4) COLLATE utf8mb4_unicode_ci
 ),
 module_names AS (
-    -- Confirmed backend mappings: entity/csys/model/DictContent.java.
-    -- KG cascading dictionaries live outside this SQL database; unknown IDs remain IDs.
+    -- 按 2026-11-24 提供的 15 项课程模块映射解析父模块和子模块。未知项保留原 ID。
     SELECT '69a7f32e2dc370362ef3ee6e' COLLATE utf8mb4_unicode_ci AS id, '公共基础课程' AS name
     UNION ALL SELECT '69a7f3342dc370362ef3ee6f', '学科基础课程'
     UNION ALL SELECT '69a7f33c2dc370362ef3ee70', '专业课程'
     UNION ALL SELECT '69a7f3992dc370362ef3ee73', '科学文化'
     UNION ALL SELECT '6a50c7bdc55a5223d91a753a', '军事职业教育'
-    UNION ALL SELECT '6a50c7eec55a5223d91a753b', '政治理论'
-    UNION ALL SELECT '6a50c843c55a5223d91a753c', '军事基础'
+    UNION ALL SELECT '69a7f3522dc370362ef3ee71', '政治理论'
+    UNION ALL SELECT '6a50c7eec55a5223d91a753b', '政治理论(军士)'
+    UNION ALL SELECT '69a7f35c2dc370362ef3ee72', '军事基础'
+    UNION ALL SELECT '6a50c843c55a5223d91a753c', '军事基础(军士)'
     UNION ALL SELECT '6a50c85bc55a5223d91a753d', '任职基础'
     UNION ALL SELECT '6a50c864c55a5223d91a753e', '任职岗位'
+    UNION ALL SELECT '69ba7268c91255311e67dd4f', '基础科学'
+    UNION ALL SELECT '69ba727ac91255311e67dd50', '人文与社会科学'
+    UNION ALL SELECT '69ba72a3c91255311e67dd51', '人工智能与信息技术'
+    UNION ALL SELECT '69ba72b0c91255311e67dd52', '外语'
 ),
 term_hours AS (
     SELECT s.scheme_id, d.direction_id, s.course_id, s.term,

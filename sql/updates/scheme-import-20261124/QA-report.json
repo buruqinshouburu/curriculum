@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "scope": "isolated MySQL fixture; external helper contract stub",
-  "started_at_epoch": 1795495852.3449323,
+  "started_at_epoch": 1795495959.156315,
   "checks": [
     {
       "name": "fixture tables and helper contract",
@@ -24,7 +24,7 @@
       "status": "passed"
     },
     {
-      "name": "module view definition and all results unchanged",
+      "name": "module definition and numeric results unchanged",
       "status": "passed"
     },
     {
@@ -58,6 +58,18 @@
     {
       "name": "restore live baseline definition and retain module results",
       "status": "passed"
+    },
+    {
+      "name": "15 parent modules map by ID, -1 falls back, unknown keeps ID",
+      "status": "passed"
+    },
+    {
+      "name": "15 child modules map by ID with parent label retained",
+      "status": "passed"
+    },
+    {
+      "name": "upstream module labels flow into existing module view",
+      "status": "passed"
     }
   ],
   "source_sha256": {
@@ -67,9 +79,9 @@
   },
   "mysql_version": "8.0.45",
   "updated_sql_sha256": {
-    "03-scheme-import.sql": "8cbe702b391dff3811ef95bc858b0c0251524199fd1282d9d98607a74b85afb7",
+    "03-scheme-import.sql": "9002c8f94b448d11d69e9df057f360ef0e6b8b06e7b20d8d6f7dccfc93c5bbee",
     "04-check-and-query.sql": "180bd8dd36d4a218c8a1f00bf550866353ded08f50d1f1b56aedda4530da46d4"
   },
-  "ended_at_epoch": 1795495863.4825454,
-  "elapsed_seconds": 11.13761305809021
+  "ended_at_epoch": 1795495974.2152658,
+  "elapsed_seconds": 15.058950662612915
 }
