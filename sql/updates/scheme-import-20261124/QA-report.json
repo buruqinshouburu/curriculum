@@ -1,0 +1,75 @@
+{
+  "status": "passed",
+  "scope": "isolated MySQL fixture; external helper contract stub",
+  "started_at_epoch": 1795495852.3449323,
+  "checks": [
+    {
+      "name": "fixture tables and helper contract",
+      "status": "passed"
+    },
+    {
+      "name": "install 2026-11-17 baseline",
+      "status": "passed"
+    },
+    {
+      "name": "replace only the import view",
+      "status": "passed"
+    },
+    {
+      "name": "all existing columns remain in order",
+      "status": "passed"
+    },
+    {
+      "name": "all other course outputs stable",
+      "status": "passed"
+    },
+    {
+      "name": "module view definition and all results unchanged",
+      "status": "passed"
+    },
+    {
+      "name": "direction credits include all course types and attributes with null-direction fallback",
+      "status": "passed"
+    },
+    {
+      "name": "NULL empty spaces and tabs default to other, known dictionary and raw values retained",
+      "status": "passed"
+    },
+    {
+      "name": "practice hours use raw weekly/hourly durations while regular practice and units remain",
+      "status": "passed"
+    },
+    {
+      "name": "read-only acceptance queries return no drift",
+      "status": "passed"
+    },
+    {
+      "name": "unknown practice duration remains NULL",
+      "status": "passed"
+    },
+    {
+      "name": "all missing credits show zero known total and missing status",
+      "status": "passed"
+    },
+    {
+      "name": "repeated update leaves outputs unchanged",
+      "status": "passed"
+    },
+    {
+      "name": "restore live baseline definition and retain module results",
+      "status": "passed"
+    }
+  ],
+  "source_sha256": {
+    "03-scheme-import.sql": "f247202baaf25864b6451e977723055ddda63fc55d405ac057df97f3c2741741",
+    "02-hours-credits.sql": "b23bec4400fd1c97103b448b39049f13b0fdcc90bc1d6e0ec6a20cbec17000d7",
+    "tests/fixture.sql": "77dcc3bbd5800e14c0ae0f0592597b3583a00b4ec9882bebb6997363fc1b9d75"
+  },
+  "mysql_version": "8.0.45",
+  "updated_sql_sha256": {
+    "03-scheme-import.sql": "8cbe702b391dff3811ef95bc858b0c0251524199fd1282d9d98607a74b85afb7",
+    "04-check-and-query.sql": "180bd8dd36d4a218c8a1f00bf550866353ded08f50d1f1b56aedda4530da46d4"
+  },
+  "ended_at_epoch": 1795495863.4825454,
+  "elapsed_seconds": 11.13761305809021
+}
