@@ -1,4 +1,4 @@
--- 培养方案课程明细，2026-11-24。选择目标业务库后执行。
+-- 培养方案课程明细，2026-11-25。选择目标业务库后执行。
 -- MySQL 8.0+；仅替换本视图；时间/学分继续使用现有 v_csys_course_time_credit。
 -- 唯一粒度：培养方案ID + 专业方向ID（可空）+ 课程ID。公共课程在各适用方向分别展示。
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -91,16 +91,50 @@ module_names AS (
 ),
 term_hours AS (
     SELECT s.scheme_id, d.direction_id, s.course_id, s.term,
-           CASE WHEN MAX(CASE WHEN c.type IN (2, 4) AND COALESCE(c.unit, '1') <> '2' THEN 1 ELSE 0 END) = 1 THEN NULL
-                WHEN COUNT(*) = COUNT(CASE
+           COUNT(*) OVER (PARTITION BY s.scheme_id, d.direction_id, s.course_id) AS term_count,
+           CASE WHEN COUNT(*) = COUNT(CASE
                     WHEN s.teach_hours IS NOT NULL OR s.practice_hours IS NOT NULL THEN 1 END)
-                THEN ROUND(SUM(COALESCE(s.teach_hours, 0) + COALESCE(s.practice_hours, 0)), 2)
-                ELSE NULL END AS hours
+                THEN SUM(COALESCE(s.teach_hours, 0) + COALESCE(s.practice_hours, 0)) END AS hours
     FROM t_csys_training_scheme_course_schedule s
     JOIN direction_courses d ON d.scheme_id = s.scheme_id AND d.course_id = s.course_id
-    JOIN t_csys_course c ON c.id = s.course_id AND c.sysflag = 0
     WHERE s.sysflag = 0 AND s.checked = 1 AND s.term BETWEEN 1 AND 10
     GROUP BY s.scheme_id, d.direction_id, s.course_id, s.term
+),
+term_numbers AS (
+    SELECT 1 AS term UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4
+    UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8
+    UNION ALL SELECT 9 UNION ALL SELECT 10
+),
+practice_reference_time AS (
+    -- 学年和学期的映射与 TrainingServiceImpl.createCourseSchedule 一致。
+    SELECT r.course_id, n.term,
+           CASE WHEN COUNT(r.time_Week) = COUNT(*) THEN SUM(r.time_Week) END AS duration,
+           SUM(CASE WHEN COALESCE(NULLIF(TRIM(CONVERT(r.unit USING utf8mb4)) COLLATE utf8mb4_unicode_ci, ''),
+                                  NULLIF(TRIM(c.unit), ''), '1')
+                         <> COALESCE(NULLIF(TRIM(c.unit), ''), '1') THEN 1 ELSE 0 END) AS different_units
+    FROM t_csys_course_ref_schedule r
+    JOIN t_csys_course c ON c.id = r.course_id AND c.sysflag = 0 AND c.type IN (2, 4)
+    JOIN term_numbers n
+      ON (r.semester_Schedule = CAST((n.term + 1) DIV 2 AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci
+          OR (r.semester_Schedule = '6' AND n.term <= 8)
+          OR (r.semester_Schedule = '7' AND n.term <= 2))
+     AND r.spring_Autumn IS NOT NULL AND r.spring_Autumn <> ''
+     AND (r.spring_Autumn = '5'
+          OR MOD(n.term, 2) = CASE WHEN r.spring_Autumn IN ('2', '4') THEN 0 ELSE 1 END)
+    GROUP BY r.course_id, n.term
+),
+term_values AS (
+    SELECT h.scheme_id, h.direction_id, h.course_id, h.term,
+           ROUND(CASE WHEN c.type IN (2, 4) THEN
+                       CASE WHEN COALESCE(NULLIF(TRIM(c.unit), ''), '1') NOT IN ('1', '2')
+                                  OR COALESCE(r.different_units, 0) > 0 THEN NULL
+                            WHEN r.duration IS NOT NULL THEN r.duration
+                            WHEN NULLIF(TRIM(c.unit), '') = '2' AND h.hours <> 0 THEN h.hours
+                            WHEN h.term_count = 1 THEN c.time_Week END
+                      ELSE h.hours END, 2) AS hours
+    FROM term_hours h
+    JOIN t_csys_course c ON c.id = h.course_id
+    LEFT JOIN practice_reference_time r ON r.course_id = h.course_id AND r.term = h.term
 ),
 schedule AS (
     SELECT scheme_id, direction_id, course_id,
@@ -113,7 +147,7 @@ schedule AS (
            MAX(CASE WHEN term = 7 THEN term END) AS term7, MAX(CASE WHEN term = 7 THEN hours END) AS hours7,
            MAX(CASE WHEN term = 8 THEN term END) AS term8, MAX(CASE WHEN term = 8 THEN hours END) AS hours8,
            MAX(term) AS last_term
-    FROM term_hours
+    FROM term_values
     GROUP BY scheme_id, direction_id, course_id
 )
 SELECT

@@ -1,14 +1,14 @@
 {
   "status": "passed",
   "scope": "isolated MySQL fixture; external helper contract stub",
-  "started_at_epoch": 1795495959.156315,
+  "started_at_epoch": 1795591823.2095182,
   "checks": [
     {
       "name": "fixture tables and helper contract",
       "status": "passed"
     },
     {
-      "name": "install 2026-11-17 baseline",
+      "name": "install 2026-11-24 r2 import and existing module view",
       "status": "passed"
     },
     {
@@ -20,7 +20,7 @@
       "status": "passed"
     },
     {
-      "name": "all other course outputs stable",
+      "name": "all non-term-hours outputs stable from prior package",
       "status": "passed"
     },
     {
@@ -70,6 +70,58 @@
     {
       "name": "upstream module labels flow into existing module view",
       "status": "passed"
+    },
+    {
+      "name": "weekly practice single valid term falls back to total without conversion",
+      "status": "passed"
+    },
+    {
+      "name": "project without checked active schedule has no semester hours",
+      "status": "passed"
+    },
+    {
+      "name": "unallocated cross-term totals are not copied or split",
+      "status": "passed"
+    },
+    {
+      "name": "hour-based project maps spring and summer totals into the right columns",
+      "status": "passed"
+    },
+    {
+      "name": "both professional directions see one per-term allocation",
+      "status": "passed"
+    },
+    {
+      "name": "weekly practice divides by actual reference values not equal allocation",
+      "status": "passed"
+    },
+    {
+      "name": "incompatible weekly and hourly values are not added",
+      "status": "passed"
+    },
+    {
+      "name": "hour-based project falls back to explicitly allocated execution hours",
+      "status": "passed"
+    },
+    {
+      "name": "ninth term counts for last term and cannot trigger single-term fallback",
+      "status": "passed"
+    },
+    {
+      "name": "legacy multi-term reference follows backend first-year mapping",
+      "status": "passed"
+    },
+    {
+      "name": "explicit zero reference duration is preserved",
+      "status": "passed"
+    },
+    {
+      "name": "ninth term prevents whole-course fallback into only displayed term",
+      "status": "passed"
+    },
+    {
+      "name": "regular course per-term hour sum and last term remain intact",
+      "status": "passed"
     }
   ],
   "source_sha256": {
@@ -78,10 +130,11 @@
     "tests/fixture.sql": "77dcc3bbd5800e14c0ae0f0592597b3583a00b4ec9882bebb6997363fc1b9d75"
   },
   "mysql_version": "8.0.45",
+  "prior_import_sha256": "9002c8f94b448d11d69e9df057f360ef0e6b8b06e7b20d8d6f7dccfc93c5bbee",
   "updated_sql_sha256": {
-    "03-scheme-import.sql": "9002c8f94b448d11d69e9df057f360ef0e6b8b06e7b20d8d6f7dccfc93c5bbee",
+    "03-scheme-import.sql": "e972e0aea76679c4e0bac5365f5e298edcc2f5e2ba60a8f23ad7e86ceca4fafd",
     "04-check-and-query.sql": "180bd8dd36d4a218c8a1f00bf550866353ded08f50d1f1b56aedda4530da46d4"
   },
-  "ended_at_epoch": 1795495974.2152658,
-  "elapsed_seconds": 15.058950662612915
+  "ended_at_epoch": 1795591834.8056862,
+  "elapsed_seconds": 11.596168041229248
 }
