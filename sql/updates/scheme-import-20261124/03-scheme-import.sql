@@ -167,9 +167,9 @@ SELECT
          ELSE NULL END AS `总学时`,
     t.unit_name AS `单位`,
     t.hours AS `实际学时`, t.weeks AS `周数`,
-    CASE WHEN c.exa_Method IS NULL OR NOT REGEXP_LIKE(c.exa_Method, '[^[:space:]]') THEN '其他'
-         WHEN REGEXP_LIKE(exam.dict_label, '[^[:space:]]') THEN exam.dict_label
-         ELSE c.exa_Method END AS `考核方式`,
+    CONVERT(CASE WHEN c.exa_Method IS NULL OR NOT REGEXP_LIKE(c.exa_Method, '[^[:space:]]') THEN '其他'
+                 WHEN REGEXP_LIKE(exam.dict_label, '[^[:space:]]') THEN exam.dict_label
+                 ELSE c.exa_Method END USING utf8mb4) COLLATE utf8mb4_unicode_ci AS `考核方式`,
     CASE WHEN c.type = 2 THEN '实践训练'
          WHEN c.type = 4 THEN '实践项目'
          ELSE COALESCE(parent_module.name, NULLIF(c.course_Module, '')) END AS `课程性质`,
