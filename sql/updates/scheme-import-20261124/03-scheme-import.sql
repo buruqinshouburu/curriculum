@@ -53,13 +53,12 @@ direction_courses AS (
            ) END
     )
 ),
-direction_credit_totals AS (
-    -- 按当前方案和方向的课程清单求和，口径与模块统计的方向合计一致。
-    SELECT d.scheme_id, d.direction_id,
-           ROUND(COALESCE(SUM(t.credits), 0), 2) AS total_credits
+course_time AS (
+    -- 在课程清单上直接计算方向总学分，缺少换算记录的课程仍保留。
+    SELECT d.*, t.course_id AS time_credit_course_id, t.hours, t.weeks, t.credits, t.unit_name,
+           ROUND(COALESCE(SUM(t.credits) OVER (PARTITION BY d.scheme_id, d.direction_id), 0), 2) AS total_credits
     FROM direction_courses d
     LEFT JOIN v_csys_course_time_credit t ON t.course_id = d.course_id
-    GROUP BY d.scheme_id, d.direction_id
 ),
 dict_values AS (
     -- One row per key prevents duplicate dictionary entries multiplying courses.
@@ -90,15 +89,15 @@ module_names AS (
     UNION ALL SELECT '69ba72b0c91255311e67dd52', '外语'
 ),
 term_hours AS (
-    SELECT s.scheme_id, d.direction_id, s.course_id, s.term,
-           COUNT(*) OVER (PARTITION BY s.scheme_id, d.direction_id, s.course_id) AS term_count,
+    -- 方案排课只关联方案和课程。各方向共享同一课程的排课数据。
+    SELECT s.scheme_id, s.course_id, s.term,
+           COUNT(*) OVER (PARTITION BY s.scheme_id, s.course_id) AS term_count,
            CASE WHEN COUNT(*) = COUNT(CASE
                     WHEN s.teach_hours IS NOT NULL OR s.practice_hours IS NOT NULL THEN 1 END)
                 THEN SUM(COALESCE(s.teach_hours, 0) + COALESCE(s.practice_hours, 0)) END AS hours
     FROM t_csys_training_scheme_course_schedule s
-    JOIN direction_courses d ON d.scheme_id = s.scheme_id AND d.course_id = s.course_id
     WHERE s.sysflag = 0 AND s.checked = 1 AND s.term BETWEEN 1 AND 10
-    GROUP BY s.scheme_id, d.direction_id, s.course_id, s.term
+    GROUP BY s.scheme_id, s.course_id, s.term
 ),
 term_numbers AS (
     SELECT 1 AS term UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4
@@ -124,7 +123,7 @@ practice_reference_time AS (
     GROUP BY r.course_id, n.term
 ),
 term_values AS (
-    SELECT h.scheme_id, h.direction_id, h.course_id, h.term,
+    SELECT h.scheme_id, h.course_id, h.term,
            ROUND(CASE WHEN c.type IN (2, 4) THEN
                        CASE WHEN COALESCE(NULLIF(TRIM(c.unit), ''), '1') NOT IN ('1', '2')
                                   OR COALESCE(r.different_units, 0) > 0 THEN NULL
@@ -137,7 +136,7 @@ term_values AS (
     LEFT JOIN practice_reference_time r ON r.course_id = h.course_id AND r.term = h.term
 ),
 schedule AS (
-    SELECT scheme_id, direction_id, course_id,
+    SELECT scheme_id, course_id,
            MAX(CASE WHEN term = 1 THEN term END) AS term1, MAX(CASE WHEN term = 1 THEN hours END) AS hours1,
            MAX(CASE WHEN term = 2 THEN term END) AS term2, MAX(CASE WHEN term = 2 THEN hours END) AS hours2,
            MAX(CASE WHEN term = 3 THEN term END) AS term3, MAX(CASE WHEN term = 3 THEN hours END) AS hours3,
@@ -148,7 +147,7 @@ schedule AS (
            MAX(CASE WHEN term = 8 THEN term END) AS term8, MAX(CASE WHEN term = 8 THEN hours END) AS hours8,
            MAX(term) AS last_term
     FROM term_values
-    GROUP BY scheme_id, direction_id, course_id
+    GROUP BY scheme_id, course_id
 )
 SELECT
     COALESCE(NULLIF(sd.dept_name, ''), CAST(ts.college_id AS CHAR)) AS `学院`,
@@ -156,17 +155,17 @@ SELECT
     r.direction_name AS `专业名称`,
     ts.version AS `年度版本`,
     ts.name AS `培养方案名称`,
-    ct.total_credits AS `专业总学分要求`,
+    r.total_credits AS `专业总学分要求`,
     c.code AS `课程编号`,
     c.name AS `课程名称`,
     COALESCE(NULLIF(cd.dept_name, ''), CAST(c.college_id AS CHAR)) AS `开课单位`,
-    t.credits AS `学分`,
+    r.credits AS `学分`,
     CASE WHEN c.type IN (1, 3) AND (c.teach_hours IS NOT NULL OR c.practice_hours IS NOT NULL)
          THEN ROUND(COALESCE(c.teach_hours, 0) + COALESCE(c.practice_hours, 0), 2)
          WHEN c.type IN (2, 4) THEN ROUND(c.time_Week, 2)
          ELSE NULL END AS `总学时`,
-    t.unit_name AS `单位`,
-    t.hours AS `实际学时`, t.weeks AS `周数`,
+    r.unit_name AS `单位`,
+    r.hours AS `实际学时`, r.weeks AS `周数`,
     CONVERT(CASE WHEN c.exa_Method IS NULL OR NOT REGEXP_LIKE(c.exa_Method, '[^[:space:]]') THEN '其他'
                  WHEN REGEXP_LIKE(exam.dict_label, '[^[:space:]]') THEN exam.dict_label
                  ELSE c.exa_Method END USING utf8mb4) COLLATE utf8mb4_unicode_ci AS `考核方式`,
@@ -220,17 +219,15 @@ SELECT
     CASE WHEN NULLIF(REPLACE(REPLACE(REPLACE(REPLACE(c.invocation_sub_major_ids, ' ', ''), CHAR(9), ''), CHAR(10), ''), CHAR(13), ''), '') IS NOT NULL THEN '调用方向列表'
          WHEN c.sub_major_id IS NOT NULL THEN '课程指定方向' ELSE '方向内共用课程' END COLLATE utf8mb4_unicode_ci AS `方向归属依据`,
     COALESCE(c.source_id, c.id) AS `源课程ID`,
-    CASE WHEN t.course_id IS NULL THEN '缺少换算记录'
-         WHEN t.hours IS NULL OR t.weeks IS NULL OR t.credits IS NULL THEN '换算值有缺失'
+    CASE WHEN r.time_credit_course_id IS NULL THEN '缺少换算记录'
+         WHEN r.hours IS NULL OR r.weeks IS NULL OR r.credits IS NULL THEN '换算值有缺失'
          ELSE '完整' END COLLATE utf8mb4_unicode_ci AS `时间学分状态`
-FROM direction_courses r
+FROM course_time r
 JOIN t_csys_training_scheme ts ON ts.id = r.scheme_id AND ts.sysflag = 0
 JOIN t_csys_course c ON c.id = r.course_id AND c.sysflag = 0
-LEFT JOIN v_csys_course_time_credit t ON t.course_id = c.id
 LEFT JOIN sys_dept sd ON sd.dept_id = ts.college_id
 LEFT JOIN sys_dept cd ON cd.dept_id = c.college_id
-JOIN direction_credit_totals ct ON ct.scheme_id = r.scheme_id AND ct.direction_id <=> r.direction_id
-LEFT JOIN schedule sch ON sch.scheme_id = ts.id AND sch.course_id = c.id AND sch.direction_id <=> r.direction_id
+LEFT JOIN schedule sch ON sch.scheme_id = ts.id AND sch.course_id = c.id
 LEFT JOIN module_names parent_module
   ON parent_module.id = CONVERT(c.course_Module USING utf8mb4) COLLATE utf8mb4_unicode_ci
 LEFT JOIN module_names child_module

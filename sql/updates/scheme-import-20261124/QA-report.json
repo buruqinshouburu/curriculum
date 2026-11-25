@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "scope": "isolated MySQL fixture; external helper contract stub",
-  "started_at_epoch": 1795592417.0110896,
+  "started_at_epoch": 1795592732.7772985,
   "checks": [
     {
       "name": "fixture tables and helper contract",
@@ -12,51 +12,127 @@
       "status": "passed"
     },
     {
-      "name": "direct view query returns 30 records",
+      "name": "replace only the import view",
       "status": "passed"
     },
     {
-      "name": "mixed column collations reproduce screenshot error 1267",
+      "name": "all existing columns remain in order",
       "status": "passed"
     },
     {
-      "name": "fixed read-only script runs completely in mixed collation database",
+      "name": "all non-term-hours outputs stable from prior package",
       "status": "passed"
     },
     {
-      "name": "new check displays db, 30 course rows, 20 samples, zero exception rows",
+      "name": "module definition and numeric results unchanged",
       "status": "passed"
     },
     {
-      "name": "assessment still returns label, unknown raw value, and other",
+      "name": "direction credits include all course types and attributes with null-direction fallback",
       "status": "passed"
     },
     {
-      "name": "check script leaves live view definition unchanged",
+      "name": "NULL empty spaces and tabs default to other, known dictionary and raw values retained",
       "status": "passed"
     },
     {
-      "name": "install fixed import over existing import",
+      "name": "practice hours use raw weekly/hourly durations while regular practice and units remain",
       "status": "passed"
     },
     {
-      "name": "full view columns and values unchanged on mixed collation inputs",
+      "name": "read-only validation displays 30 rows with no exceptions",
       "status": "passed"
     },
     {
-      "name": "older acceptance script can filter the corrected view",
+      "name": "unknown practice duration remains NULL",
       "status": "passed"
     },
     {
-      "name": "fixed script also works after view replacement",
+      "name": "all missing credits show zero known total and missing status",
       "status": "passed"
     },
     {
-      "name": "external callers can use regexp on assessment",
+      "name": "repeated update leaves outputs unchanged",
       "status": "passed"
     },
     {
-      "name": "first query explicitly reports zero when view really is empty",
+      "name": "restore live baseline definition and retain module results",
+      "status": "passed"
+    },
+    {
+      "name": "15 parent modules map by ID, -1 falls back, unknown keeps ID",
+      "status": "passed"
+    },
+    {
+      "name": "15 child modules map by ID with parent label retained",
+      "status": "passed"
+    },
+    {
+      "name": "upstream module labels flow into existing module view",
+      "status": "passed"
+    },
+    {
+      "name": "weekly practice single valid term falls back to total without conversion",
+      "status": "passed"
+    },
+    {
+      "name": "project without checked active schedule has no semester hours",
+      "status": "passed"
+    },
+    {
+      "name": "unallocated cross-term totals are not copied or split",
+      "status": "passed"
+    },
+    {
+      "name": "hour-based project maps spring and summer totals into the right columns",
+      "status": "passed"
+    },
+    {
+      "name": "both professional directions see one per-term allocation",
+      "status": "passed"
+    },
+    {
+      "name": "weekly practice divides by actual reference values not equal allocation",
+      "status": "passed"
+    },
+    {
+      "name": "incompatible weekly and hourly values are not added",
+      "status": "passed"
+    },
+    {
+      "name": "hour-based project falls back to explicitly allocated execution hours",
+      "status": "passed"
+    },
+    {
+      "name": "ninth term counts for last term and cannot trigger single-term fallback",
+      "status": "passed"
+    },
+    {
+      "name": "legacy multi-term reference follows backend first-year mapping",
+      "status": "passed"
+    },
+    {
+      "name": "explicit zero reference duration is preserved",
+      "status": "passed"
+    },
+    {
+      "name": "ninth term prevents whole-course fallback into only displayed term",
+      "status": "passed"
+    },
+    {
+      "name": "regular course per-term hour sum and last term remain intact",
+      "status": "passed"
+    },
+    {
+      "name": "all course keys survive zero schedules and zero time-credit data",
+      "status": "passed"
+    },
+    {
+      "name": "all course rows survive when computing full result with missing optional data",
+      "status": "passed"
+    },
+    {
+      "name": "unavailable schedule and credits produce null durations and zero known total",
       "status": "passed"
     }
   ],
@@ -65,12 +141,49 @@
     "02-hours-credits.sql": "b23bec4400fd1c97103b448b39049f13b0fdcc90bc1d6e0ec6a20cbec17000d7",
     "tests/fixture.sql": "77dcc3bbd5800e14c0ae0f0592597b3583a00b4ec9882bebb6997363fc1b9d75"
   },
-  "mysql_version": "8.0.45",
-  "old_check_error": "ERROR 1267 (HY000) at line 14: Illegal mix of collations (utf8mb4_bin,NONE) and (utf8mb4_unicode_ci,COERCIBLE) for operation 'regexp_like'",
+  "mysql_version": "8.0.28",
+  "prior_import_sha256": "9002c8f94b448d11d69e9df057f360ef0e6b8b06e7b20d8d6f7dccfc93c5bbee",
   "updated_sql_sha256": {
-    "03-scheme-import.sql": "3ca375ce1adb5cf966abcc7ba2e7b025bb11a6c0c221ff78c46b8c5c5de7fc42",
+    "03-scheme-import.sql": "99d94dcfd2d3b804f092791469434bb1d1cc5027a847cbcc858108759a5acb2f",
     "04-check-and-query.sql": "5c67c2be84c9bd6974f2cbdd57599a8e56d0f544c33f2910d4643c3c6389f092"
   },
-  "ended_at_epoch": 1795592424.9097793,
-  "elapsed_seconds": 7.8986897468566895
+  "ended_at_epoch": 1795592742.2400367,
+  "elapsed_seconds": 9.462738275527954,
+  "same_version_variant_comparison": {
+    "scheme-import-view-update-20261125-r2.zip": {
+      "count": 30,
+      "keys": 30,
+      "same_keys": true,
+      "all": 30
+    },
+    "scheme-import-schedule-independent.sql": {
+      "count": 30,
+      "keys": 30,
+      "same_keys": true,
+      "all": 30
+    },
+    "scheme-import-independent.sql": {
+      "count": 30,
+      "keys": 30,
+      "same_keys": true,
+      "all": 30
+    }
+  },
+  "preview": {
+    "sha256": "816d660c4c0c0656b26b48d58d2583ff63d5b0c07a77685b974f76a5b5ea6bbd",
+    "checks": [
+      {
+        "name": "read-only preview compares actual baseline to candidate",
+        "status": "passed"
+      },
+      {
+        "name": "candidate preview leaves installed old view untouched",
+        "status": "passed"
+      },
+      {
+        "name": "candidate SQL matches installed candidate on 8.0.28",
+        "status": "passed"
+      }
+    ]
+  }
 }
