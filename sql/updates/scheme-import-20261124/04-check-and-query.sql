@@ -28,7 +28,7 @@ FROM v_csys_training_scheme_import v
 JOIN t_csys_course c ON c.id = v.`课程ID`
 WHERE c.type IN (2, 4) AND NOT (v.`实践学时` <=> ROUND(c.time_Week, 2));
 
--- 核对分学期拆分。普通课程核对方案排课的两个分项，实践项目和课目核对讲授列为零。
+-- 核对分学期拆分、考核和其他。有学时数据的学期，考核和其他为 0，缺少学时数据时两列为空。
 WITH enrolled AS (
     SELECT scheme_id, course_id, term,
            CASE WHEN COUNT(*) = COUNT(CASE WHEN teach_hours IS NOT NULL OR practice_hours IS NOT NULL THEN 1 END)
@@ -40,28 +40,35 @@ WITH enrolled AS (
     GROUP BY scheme_id, course_id, term
 )
 SELECT v.`培养方案ID`, v.`专业方向ID`, v.`课程ID`, x.slot AS `列学期`, x.term AS `开课学期`,
-       x.teach_hours AS `学期讲授学时`, x.practice_hours AS `学期实践学时`
+       x.teach_hours AS `学期讲授学时`, x.practice_hours AS `学期实践学时`,
+       x.assessment_hours AS `学期考核学时`, x.other_hours AS `学期其他学时`
 FROM v_csys_training_scheme_import v
 JOIN t_csys_course c ON c.id = v.`课程ID`
 CROSS JOIN JSON_TABLE(
     JSON_ARRAY(
-        JSON_ARRAY(v.`开课学期1`, v.`学期学时1讲授`, v.`学期学时1实践`),
-        JSON_ARRAY(v.`开课学期2`, v.`学期学时2讲授`, v.`学期学时2实践`),
-        JSON_ARRAY(v.`开课学期3`, v.`学期学时3讲授`, v.`学期学时3实践`),
-        JSON_ARRAY(v.`开课学期4`, v.`学期学时4讲授`, v.`学期学时4实践`),
-        JSON_ARRAY(v.`开课学期5`, v.`学期学时5讲授`, v.`学期学时5实践`),
-        JSON_ARRAY(v.`开课学期6`, v.`学期学时6讲授`, v.`学期学时6实践`),
-        JSON_ARRAY(v.`开课学期7`, v.`学期学时7讲授`, v.`学期学时7实践`),
-        JSON_ARRAY(v.`开课学期8`, v.`学期学时8讲授`, v.`学期学时8实践`)
+        JSON_ARRAY(v.`开课学期1`, v.`学期学时1讲授`, v.`学期学时1实践`, v.`学期学时1考核`, v.`学期学时1其他`),
+        JSON_ARRAY(v.`开课学期2`, v.`学期学时2讲授`, v.`学期学时2实践`, v.`学期学时2考核`, v.`学期学时2其他`),
+        JSON_ARRAY(v.`开课学期3`, v.`学期学时3讲授`, v.`学期学时3实践`, v.`学期学时3考核`, v.`学期学时3其他`),
+        JSON_ARRAY(v.`开课学期4`, v.`学期学时4讲授`, v.`学期学时4实践`, v.`学期学时4考核`, v.`学期学时4其他`),
+        JSON_ARRAY(v.`开课学期5`, v.`学期学时5讲授`, v.`学期学时5实践`, v.`学期学时5考核`, v.`学期学时5其他`),
+        JSON_ARRAY(v.`开课学期6`, v.`学期学时6讲授`, v.`学期学时6实践`, v.`学期学时6考核`, v.`学期学时6其他`),
+        JSON_ARRAY(v.`开课学期7`, v.`学期学时7讲授`, v.`学期学时7实践`, v.`学期学时7考核`, v.`学期学时7其他`),
+        JSON_ARRAY(v.`开课学期8`, v.`学期学时8讲授`, v.`学期学时8实践`, v.`学期学时8考核`, v.`学期学时8其他`)
     ), '$[*]' COLUMNS (
         slot FOR ORDINALITY,
         term INT PATH '$[0]',
         teach_hours DECIMAL(20,2) PATH '$[1]',
-        practice_hours DECIMAL(20,2) PATH '$[2]'
+        practice_hours DECIMAL(20,2) PATH '$[2]',
+        assessment_hours DECIMAL(20,2) PATH '$[3]',
+        other_hours DECIMAL(20,2) PATH '$[4]'
     )
 ) x
 LEFT JOIN enrolled e ON e.scheme_id = v.`培养方案ID` AND e.course_id = v.`课程ID` AND e.term = x.slot
-WHERE NOT (x.term <=> e.term)
+WHERE NOT (x.assessment_hours <=> x.other_hours)
+   OR NOT (x.assessment_hours <=> CASE
+       WHEN x.practice_hours IS NOT NULL OR (NOT COALESCE(c.type IN (2, 4), FALSE) AND x.teach_hours IS NOT NULL)
+       THEN 0 END)
+   OR NOT (x.term <=> e.term)
    OR (x.term IS NULL AND (x.teach_hours IS NOT NULL OR x.practice_hours IS NOT NULL))
    OR (x.term IS NOT NULL AND c.type IN (2, 4) AND NOT (x.teach_hours <=> 0))
    OR (x.term IS NOT NULL AND NOT COALESCE(c.type IN (2, 4), FALSE)

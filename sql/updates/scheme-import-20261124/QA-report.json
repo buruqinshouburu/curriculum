@@ -1,98 +1,70 @@
 {
   "status": "passed",
   "scope": "isolated MySQL fixture; external helper contract stub",
-  "started_at_epoch": 1795660144.8704724,
+  "started_at_epoch": 1795661696.4475956,
   "checks": [
     {
       "name": "fixture tables and helper contract",
       "status": "passed"
     },
     {
-      "name": "install previously accepted r3 import and existing module view",
+      "name": "install previous import and compatible module definitions",
       "status": "passed"
     },
     {
-      "name": "read-only actual and candidate previews both have 30 courses",
+      "name": "preview before upgrade matches the 30 current course rows and lists dependency",
       "status": "passed"
     },
     {
-      "name": "make dependent module view read only its needed columns before changing import",
+      "name": "update only the import view",
       "status": "passed"
     },
     {
-      "name": "module compatibility patch alone preserves columns and values",
+      "name": "all 16 fields appear in each semester group after practice",
       "status": "passed"
     },
     {
-      "name": "replace import view after compatibility patch",
+      "name": "new fields are numeric",
       "status": "passed"
     },
     {
-      "name": "each original term hours column is replaced in place by lecture and practice",
+      "name": "all prior column values and 30 row keys remain unchanged",
       "status": "passed"
     },
     {
-      "name": "all course keys and fields outside semester split identical to accepted r3",
+      "name": "existing module view definition and all results remain unchanged",
       "status": "passed"
     },
     {
-      "name": "module columns and all statistics remain accessible and equal",
+      "name": "ordinary lecture-only, practice-only, mixed and actual zeros all receive zero placeholders",
       "status": "passed"
     },
     {
-      "name": "regular same-term rows are summed separately, term 2 stays distinct",
+      "name": "incomplete regular or unchecked or removed semester keeps placeholders null",
       "status": "passed"
     },
     {
-      "name": "term with an incomplete source row remains unknown",
+      "name": "weekly training values and explicit zero practice get placeholders; derived lecture zero alone does not",
       "status": "passed"
     },
     {
-      "name": "sessions beyond displayed terms affect only existing last-term field",
+      "name": "scheduled practice project has zeros and empty semesters stay empty",
       "status": "passed"
     },
     {
-      "name": "both semester components retain two decimal places",
+      "name": "both applicable directions share the same per-term placeholder",
       "status": "passed"
     },
     {
-      "name": "scheduled experimental course with only practice allocation has zero lecture",
+      "name": "course with no scheduled terms keeps all placeholders null",
       "status": "passed"
     },
     {
-      "name": "weekly training puts all durations in practice fields in both directions",
+      "name": "full read-only checks show no exceptions",
       "status": "passed"
     },
     {
-      "name": "project reclassifies all allocated hours to practice; ignores deleted and unchecked slots",
-      "status": "passed"
-    },
-    {
-      "name": "unscheduled course has null schedule values",
-      "status": "passed"
-    },
-    {
-      "name": "incompatible units leave practice hours blank with lecture zero",
-      "status": "passed"
-    },
-    {
-      "name": "packaged read-only checks return no exceptions on split rows",
-      "status": "passed"
-    },
-    {
-      "name": "30 rows remain with no schedules or credit data",
-      "status": "passed"
-    },
-    {
-      "name": "optional sources do not affect original and new empty-term columns",
-      "status": "passed"
-    },
-    {
-      "name": "restore previously accepted r3 using live view backup",
-      "status": "passed"
-    },
-    {
-      "name": "restore module view only after restoring original import",
+      "name": "restore original import and keep module results",
       "status": "passed"
     }
   ],
@@ -102,13 +74,13 @@
     "tests/fixture.sql": "77dcc3bbd5800e14c0ae0f0592597b3583a00b4ec9882bebb6997363fc1b9d75"
   },
   "mysql_version": "8.0.28",
-  "prior_import_sha256": "99d94dcfd2d3b804f092791469434bb1d1cc5027a847cbcc858108759a5acb2f",
+  "prior_import_sha256": "ee8f2b40ecded824997b3894c7b550a81e6dabad7136adb7d4fa0d9f1c266dd3",
   "updated_sql_sha256": {
-    "01-preview-candidate.sql": "f1ba1ade69bf4f78c1f289917623369fa863634d7e2359f1e4da78c922e92e6e",
+    "01-preview-candidate.sql": "5d71167bbc39825089313b5ad8f228347d47ceae9557060b585cb8a1ceea96a7",
     "02-module-view-compatibility.sql": "f3b03bda0e87f704e1b24c1afb268031834344a72957775703e11266dc84f648",
-    "03-scheme-import.sql": "ee8f2b40ecded824997b3894c7b550a81e6dabad7136adb7d4fa0d9f1c266dd3",
-    "04-check-and-query.sql": "d4b4f07ceb9eddb0f4e2fe64fdcc502e134b90f378731e6e20b345fc96c9c307"
+    "03-scheme-import.sql": "4294f4f603584414e3ce71ffffe90cbd507f59618cd52faebde280a8c841b86e",
+    "04-check-and-query.sql": "c6a0628fb3d0b8a66b6bd74779b539d3ec25f65e254a0eb4105737ddfa86142e"
   },
-  "ended_at_epoch": 1795660151.6427522,
-  "elapsed_seconds": 6.772279739379883
+  "ended_at_epoch": 1795661700.7227318,
+  "elapsed_seconds": 4.275136232376099
 }

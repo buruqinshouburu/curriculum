@@ -132,6 +132,7 @@ practice_reference_time AS (
 ),
 term_values AS (
     SELECT h.scheme_id, h.course_id, h.term,
+           COALESCE(c.type IN (2, 4), FALSE) AS is_practice_course,
            CASE WHEN c.type IN (2, 4) THEN 0
                 WHEN h.has_hours THEN ROUND(h.teach_hours, 2) END AS teach_hours,
            ROUND(CASE WHEN c.type IN (2, 4) THEN
@@ -145,34 +146,49 @@ term_values AS (
     JOIN t_csys_course c ON c.id = h.course_id
     LEFT JOIN practice_reference_time r ON r.course_id = h.course_id AND r.term = h.term
 ),
+term_display AS (
+    SELECT scheme_id, course_id, term, teach_hours, practice_hours,
+           -- 实践类的讲授零只是占位值，只有实践时间有值才填考核和其他。
+           CASE WHEN practice_hours IS NOT NULL OR (NOT is_practice_course AND teach_hours IS NOT NULL)
+                THEN 0 END AS placeholder_hours
+    FROM term_values
+),
 schedule AS (
     SELECT scheme_id, course_id,
            MAX(CASE WHEN term = 1 THEN term END) AS term1,
            MAX(CASE WHEN term = 1 THEN teach_hours END) AS teach1,
            MAX(CASE WHEN term = 1 THEN practice_hours END) AS practice1,
+           MAX(CASE WHEN term = 1 THEN placeholder_hours END) AS placeholder1,
            MAX(CASE WHEN term = 2 THEN term END) AS term2,
            MAX(CASE WHEN term = 2 THEN teach_hours END) AS teach2,
            MAX(CASE WHEN term = 2 THEN practice_hours END) AS practice2,
+           MAX(CASE WHEN term = 2 THEN placeholder_hours END) AS placeholder2,
            MAX(CASE WHEN term = 3 THEN term END) AS term3,
            MAX(CASE WHEN term = 3 THEN teach_hours END) AS teach3,
            MAX(CASE WHEN term = 3 THEN practice_hours END) AS practice3,
+           MAX(CASE WHEN term = 3 THEN placeholder_hours END) AS placeholder3,
            MAX(CASE WHEN term = 4 THEN term END) AS term4,
            MAX(CASE WHEN term = 4 THEN teach_hours END) AS teach4,
            MAX(CASE WHEN term = 4 THEN practice_hours END) AS practice4,
+           MAX(CASE WHEN term = 4 THEN placeholder_hours END) AS placeholder4,
            MAX(CASE WHEN term = 5 THEN term END) AS term5,
            MAX(CASE WHEN term = 5 THEN teach_hours END) AS teach5,
            MAX(CASE WHEN term = 5 THEN practice_hours END) AS practice5,
+           MAX(CASE WHEN term = 5 THEN placeholder_hours END) AS placeholder5,
            MAX(CASE WHEN term = 6 THEN term END) AS term6,
            MAX(CASE WHEN term = 6 THEN teach_hours END) AS teach6,
            MAX(CASE WHEN term = 6 THEN practice_hours END) AS practice6,
+           MAX(CASE WHEN term = 6 THEN placeholder_hours END) AS placeholder6,
            MAX(CASE WHEN term = 7 THEN term END) AS term7,
            MAX(CASE WHEN term = 7 THEN teach_hours END) AS teach7,
            MAX(CASE WHEN term = 7 THEN practice_hours END) AS practice7,
+           MAX(CASE WHEN term = 7 THEN placeholder_hours END) AS placeholder7,
            MAX(CASE WHEN term = 8 THEN term END) AS term8,
            MAX(CASE WHEN term = 8 THEN teach_hours END) AS teach8,
            MAX(CASE WHEN term = 8 THEN practice_hours END) AS practice8,
+           MAX(CASE WHEN term = 8 THEN placeholder_hours END) AS placeholder8,
            MAX(term) AS last_term
-    FROM term_values
+    FROM term_display
     GROUP BY scheme_id, course_id
 ),
 candidate AS (
@@ -218,13 +234,21 @@ SELECT
     c.examine_hours AS `考核`,
     c.other_hours AS `其他`,
     sch.term1 AS `开课学期1`, sch.teach1 AS `学期学时1讲授`, sch.practice1 AS `学期学时1实践`,
+    sch.placeholder1 AS `学期学时1考核`, sch.placeholder1 AS `学期学时1其他`,
     sch.term2 AS `开课学期2`, sch.teach2 AS `学期学时2讲授`, sch.practice2 AS `学期学时2实践`,
+    sch.placeholder2 AS `学期学时2考核`, sch.placeholder2 AS `学期学时2其他`,
     sch.term3 AS `开课学期3`, sch.teach3 AS `学期学时3讲授`, sch.practice3 AS `学期学时3实践`,
+    sch.placeholder3 AS `学期学时3考核`, sch.placeholder3 AS `学期学时3其他`,
     sch.term4 AS `开课学期4`, sch.teach4 AS `学期学时4讲授`, sch.practice4 AS `学期学时4实践`,
+    sch.placeholder4 AS `学期学时4考核`, sch.placeholder4 AS `学期学时4其他`,
     sch.term5 AS `开课学期5`, sch.teach5 AS `学期学时5讲授`, sch.practice5 AS `学期学时5实践`,
+    sch.placeholder5 AS `学期学时5考核`, sch.placeholder5 AS `学期学时5其他`,
     sch.term6 AS `开课学期6`, sch.teach6 AS `学期学时6讲授`, sch.practice6 AS `学期学时6实践`,
+    sch.placeholder6 AS `学期学时6考核`, sch.placeholder6 AS `学期学时6其他`,
     sch.term7 AS `开课学期7`, sch.teach7 AS `学期学时7讲授`, sch.practice7 AS `学期学时7实践`,
+    sch.placeholder7 AS `学期学时7考核`, sch.placeholder7 AS `学期学时7其他`,
     sch.term8 AS `开课学期8`, sch.teach8 AS `学期学时8讲授`, sch.practice8 AS `学期学时8实践`,
+    sch.placeholder8 AS `学期学时8考核`, sch.placeholder8 AS `学期学时8其他`,
     sch.last_term AS `成绩录入学期（最后一个学期）`,
     ts.id AS `培养方案ID`, r.direction_id AS `专业方向ID`,
     r.direction_name AS `专业方向`, c.id AS `课程ID`,
