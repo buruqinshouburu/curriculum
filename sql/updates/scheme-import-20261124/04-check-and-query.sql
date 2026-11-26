@@ -1,4 +1,4 @@
--- 只读核验。先选定业务库。先看课程行数和课程样例，再看三组异常明细。
+-- 只读核验。先选定业务库。先看课程行数和课程样例，再看四组异常明细。
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 SELECT DATABASE() AS `当前数据库`, COUNT(*) AS `课程行数`
@@ -6,7 +6,7 @@ FROM v_csys_training_scheme_import;
 
 SELECT * FROM v_csys_training_scheme_import LIMIT 20;
 
--- 以下三组结果仅列异常，有课程数据且无异常时返回空结果。
+-- 以下四组结果仅列异常，有课程数据且无异常时返回空结果。
 -- 每个方案、方向的总学分应等于该方向全部课程的已知学分之和。
 SELECT `培养方案ID`, `专业方向ID`, ROUND(COALESCE(SUM(`学分`), 0), 2) AS `课程学分合计`,
        MIN(`专业总学分要求`) AS `最小总学分`, MAX(`专业总学分要求`) AS `最大总学分`
@@ -27,3 +27,42 @@ SELECT v.`培养方案ID`, v.`专业方向ID`, v.`课程ID`, v.`实践学时`, v
 FROM v_csys_training_scheme_import v
 JOIN t_csys_course c ON c.id = v.`课程ID`
 WHERE c.type IN (2, 4) AND NOT (v.`实践学时` <=> ROUND(c.time_Week, 2));
+
+-- 核对分学期拆分。普通课程核对方案排课的两个分项，实践项目和课目核对讲授列为零。
+WITH enrolled AS (
+    SELECT scheme_id, course_id, term,
+           CASE WHEN COUNT(*) = COUNT(CASE WHEN teach_hours IS NOT NULL OR practice_hours IS NOT NULL THEN 1 END)
+                THEN ROUND(SUM(COALESCE(teach_hours, 0)), 2) END AS teach_hours,
+           CASE WHEN COUNT(*) = COUNT(CASE WHEN teach_hours IS NOT NULL OR practice_hours IS NOT NULL THEN 1 END)
+                THEN ROUND(SUM(COALESCE(practice_hours, 0)), 2) END AS practice_hours
+    FROM t_csys_training_scheme_course_schedule
+    WHERE sysflag = 0 AND checked = 1 AND term BETWEEN 1 AND 8
+    GROUP BY scheme_id, course_id, term
+)
+SELECT v.`培养方案ID`, v.`专业方向ID`, v.`课程ID`, x.slot AS `列学期`, x.term AS `开课学期`,
+       x.teach_hours AS `学期讲授学时`, x.practice_hours AS `学期实践学时`
+FROM v_csys_training_scheme_import v
+JOIN t_csys_course c ON c.id = v.`课程ID`
+CROSS JOIN JSON_TABLE(
+    JSON_ARRAY(
+        JSON_ARRAY(v.`开课学期1`, v.`学期学时1讲授`, v.`学期学时1实践`),
+        JSON_ARRAY(v.`开课学期2`, v.`学期学时2讲授`, v.`学期学时2实践`),
+        JSON_ARRAY(v.`开课学期3`, v.`学期学时3讲授`, v.`学期学时3实践`),
+        JSON_ARRAY(v.`开课学期4`, v.`学期学时4讲授`, v.`学期学时4实践`),
+        JSON_ARRAY(v.`开课学期5`, v.`学期学时5讲授`, v.`学期学时5实践`),
+        JSON_ARRAY(v.`开课学期6`, v.`学期学时6讲授`, v.`学期学时6实践`),
+        JSON_ARRAY(v.`开课学期7`, v.`学期学时7讲授`, v.`学期学时7实践`),
+        JSON_ARRAY(v.`开课学期8`, v.`学期学时8讲授`, v.`学期学时8实践`)
+    ), '$[*]' COLUMNS (
+        slot FOR ORDINALITY,
+        term INT PATH '$[0]',
+        teach_hours DECIMAL(20,2) PATH '$[1]',
+        practice_hours DECIMAL(20,2) PATH '$[2]'
+    )
+) x
+LEFT JOIN enrolled e ON e.scheme_id = v.`培养方案ID` AND e.course_id = v.`课程ID` AND e.term = x.slot
+WHERE NOT (x.term <=> e.term)
+   OR (x.term IS NULL AND (x.teach_hours IS NOT NULL OR x.practice_hours IS NOT NULL))
+   OR (x.term IS NOT NULL AND c.type IN (2, 4) AND NOT (x.teach_hours <=> 0))
+   OR (x.term IS NOT NULL AND NOT COALESCE(c.type IN (2, 4), FALSE)
+       AND (NOT (x.teach_hours <=> e.teach_hours) OR NOT (x.practice_hours <=> e.practice_hours)));

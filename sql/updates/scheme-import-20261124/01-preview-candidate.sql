@@ -98,9 +98,11 @@ term_hours AS (
     -- 方案排课只关联方案和课程。各方向共享同一课程的排课数据。
     SELECT s.scheme_id, s.course_id, s.term,
            COUNT(*) OVER (PARTITION BY s.scheme_id, s.course_id) AS term_count,
-           CASE WHEN COUNT(*) = COUNT(CASE
-                    WHEN s.teach_hours IS NOT NULL OR s.practice_hours IS NOT NULL THEN 1 END)
-                THEN SUM(COALESCE(s.teach_hours, 0) + COALESCE(s.practice_hours, 0)) END AS hours
+           COUNT(*) = COUNT(CASE
+               WHEN s.teach_hours IS NOT NULL OR s.practice_hours IS NOT NULL THEN 1 END) AS has_hours,
+           SUM(COALESCE(s.teach_hours, 0) + COALESCE(s.practice_hours, 0)) AS hours,
+           SUM(COALESCE(s.teach_hours, 0)) AS teach_hours,
+           SUM(COALESCE(s.practice_hours, 0)) AS practice_hours
     FROM t_csys_training_scheme_course_schedule s
     WHERE s.sysflag = 0 AND s.checked = 1 AND s.term BETWEEN 1 AND 10
     GROUP BY s.scheme_id, s.course_id, s.term
@@ -130,27 +132,45 @@ practice_reference_time AS (
 ),
 term_values AS (
     SELECT h.scheme_id, h.course_id, h.term,
+           CASE WHEN c.type IN (2, 4) THEN 0
+                WHEN h.has_hours THEN ROUND(h.teach_hours, 2) END AS teach_hours,
            ROUND(CASE WHEN c.type IN (2, 4) THEN
                        CASE WHEN COALESCE(NULLIF(TRIM(c.unit), ''), '1') NOT IN ('1', '2')
                                   OR COALESCE(r.different_units, 0) > 0 THEN NULL
                             WHEN r.duration IS NOT NULL THEN r.duration
-                            WHEN NULLIF(TRIM(c.unit), '') = '2' AND h.hours <> 0 THEN h.hours
+                            WHEN NULLIF(TRIM(c.unit), '') = '2' AND h.has_hours AND h.hours <> 0 THEN h.hours
                             WHEN h.term_count = 1 THEN c.time_Week END
-                      ELSE h.hours END, 2) AS hours
+                      WHEN h.has_hours THEN h.practice_hours END, 2) AS practice_hours
     FROM term_hours h
     JOIN t_csys_course c ON c.id = h.course_id
     LEFT JOIN practice_reference_time r ON r.course_id = h.course_id AND r.term = h.term
 ),
 schedule AS (
     SELECT scheme_id, course_id,
-           MAX(CASE WHEN term = 1 THEN term END) AS term1, MAX(CASE WHEN term = 1 THEN hours END) AS hours1,
-           MAX(CASE WHEN term = 2 THEN term END) AS term2, MAX(CASE WHEN term = 2 THEN hours END) AS hours2,
-           MAX(CASE WHEN term = 3 THEN term END) AS term3, MAX(CASE WHEN term = 3 THEN hours END) AS hours3,
-           MAX(CASE WHEN term = 4 THEN term END) AS term4, MAX(CASE WHEN term = 4 THEN hours END) AS hours4,
-           MAX(CASE WHEN term = 5 THEN term END) AS term5, MAX(CASE WHEN term = 5 THEN hours END) AS hours5,
-           MAX(CASE WHEN term = 6 THEN term END) AS term6, MAX(CASE WHEN term = 6 THEN hours END) AS hours6,
-           MAX(CASE WHEN term = 7 THEN term END) AS term7, MAX(CASE WHEN term = 7 THEN hours END) AS hours7,
-           MAX(CASE WHEN term = 8 THEN term END) AS term8, MAX(CASE WHEN term = 8 THEN hours END) AS hours8,
+           MAX(CASE WHEN term = 1 THEN term END) AS term1,
+           MAX(CASE WHEN term = 1 THEN teach_hours END) AS teach1,
+           MAX(CASE WHEN term = 1 THEN practice_hours END) AS practice1,
+           MAX(CASE WHEN term = 2 THEN term END) AS term2,
+           MAX(CASE WHEN term = 2 THEN teach_hours END) AS teach2,
+           MAX(CASE WHEN term = 2 THEN practice_hours END) AS practice2,
+           MAX(CASE WHEN term = 3 THEN term END) AS term3,
+           MAX(CASE WHEN term = 3 THEN teach_hours END) AS teach3,
+           MAX(CASE WHEN term = 3 THEN practice_hours END) AS practice3,
+           MAX(CASE WHEN term = 4 THEN term END) AS term4,
+           MAX(CASE WHEN term = 4 THEN teach_hours END) AS teach4,
+           MAX(CASE WHEN term = 4 THEN practice_hours END) AS practice4,
+           MAX(CASE WHEN term = 5 THEN term END) AS term5,
+           MAX(CASE WHEN term = 5 THEN teach_hours END) AS teach5,
+           MAX(CASE WHEN term = 5 THEN practice_hours END) AS practice5,
+           MAX(CASE WHEN term = 6 THEN term END) AS term6,
+           MAX(CASE WHEN term = 6 THEN teach_hours END) AS teach6,
+           MAX(CASE WHEN term = 6 THEN practice_hours END) AS practice6,
+           MAX(CASE WHEN term = 7 THEN term END) AS term7,
+           MAX(CASE WHEN term = 7 THEN teach_hours END) AS teach7,
+           MAX(CASE WHEN term = 7 THEN practice_hours END) AS practice7,
+           MAX(CASE WHEN term = 8 THEN term END) AS term8,
+           MAX(CASE WHEN term = 8 THEN teach_hours END) AS teach8,
+           MAX(CASE WHEN term = 8 THEN practice_hours END) AS practice8,
            MAX(term) AS last_term
     FROM term_values
     GROUP BY scheme_id, course_id
@@ -197,14 +217,14 @@ SELECT
          ELSE c.practice_hours END AS `实践学时`,
     c.examine_hours AS `考核`,
     c.other_hours AS `其他`,
-    sch.term1 AS `开课学期1`, sch.hours1 AS `学期学时1`,
-    sch.term2 AS `开课学期2`, sch.hours2 AS `学期学时2`,
-    sch.term3 AS `开课学期3`, sch.hours3 AS `学期学时3`,
-    sch.term4 AS `开课学期4`, sch.hours4 AS `学期学时4`,
-    sch.term5 AS `开课学期5`, sch.hours5 AS `学期学时5`,
-    sch.term6 AS `开课学期6`, sch.hours6 AS `学期学时6`,
-    sch.term7 AS `开课学期7`, sch.hours7 AS `学期学时7`,
-    sch.term8 AS `开课学期8`, sch.hours8 AS `学期学时8`,
+    sch.term1 AS `开课学期1`, sch.teach1 AS `学期学时1讲授`, sch.practice1 AS `学期学时1实践`,
+    sch.term2 AS `开课学期2`, sch.teach2 AS `学期学时2讲授`, sch.practice2 AS `学期学时2实践`,
+    sch.term3 AS `开课学期3`, sch.teach3 AS `学期学时3讲授`, sch.practice3 AS `学期学时3实践`,
+    sch.term4 AS `开课学期4`, sch.teach4 AS `学期学时4讲授`, sch.practice4 AS `学期学时4实践`,
+    sch.term5 AS `开课学期5`, sch.teach5 AS `学期学时5讲授`, sch.practice5 AS `学期学时5实践`,
+    sch.term6 AS `开课学期6`, sch.teach6 AS `学期学时6讲授`, sch.practice6 AS `学期学时6实践`,
+    sch.term7 AS `开课学期7`, sch.teach7 AS `学期学时7讲授`, sch.practice7 AS `学期学时7实践`,
+    sch.term8 AS `开课学期8`, sch.teach8 AS `学期学时8讲授`, sch.practice8 AS `学期学时8实践`,
     sch.last_term AS `成绩录入学期（最后一个学期）`,
     ts.id AS `培养方案ID`, r.direction_id AS `专业方向ID`,
     r.direction_name AS `专业方向`, c.id AS `课程ID`,
@@ -249,3 +269,9 @@ LEFT JOIN dict_values project_level ON project_level.dict_type = 'cur_program_le
   AND project_level.dict_value = CONVERT(c.program_Level USING utf8mb4) COLLATE utf8mb4_unicode_ci
 )
 SELECT COUNT(*) AS `候选视图行数` FROM candidate;
+
+-- 依赖清单。更新前核查这些视图是否引用了即将替换的旧学期总学时列。
+SELECT VIEW_SCHEMA AS `依赖视图库`, VIEW_NAME AS `依赖视图名`
+FROM information_schema.VIEW_TABLE_USAGE
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'v_csys_training_scheme_import'
+ORDER BY VIEW_SCHEMA, VIEW_NAME;

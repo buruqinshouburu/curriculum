@@ -1,138 +1,98 @@
 {
   "status": "passed",
   "scope": "isolated MySQL fixture; external helper contract stub",
-  "started_at_epoch": 1795592732.7772985,
+  "started_at_epoch": 1795660144.8704724,
   "checks": [
     {
       "name": "fixture tables and helper contract",
       "status": "passed"
     },
     {
-      "name": "install 2026-11-24 r2 import and existing module view",
+      "name": "install previously accepted r3 import and existing module view",
       "status": "passed"
     },
     {
-      "name": "replace only the import view",
+      "name": "read-only actual and candidate previews both have 30 courses",
       "status": "passed"
     },
     {
-      "name": "all existing columns remain in order",
+      "name": "make dependent module view read only its needed columns before changing import",
       "status": "passed"
     },
     {
-      "name": "all non-term-hours outputs stable from prior package",
+      "name": "module compatibility patch alone preserves columns and values",
       "status": "passed"
     },
     {
-      "name": "module definition and numeric results unchanged",
+      "name": "replace import view after compatibility patch",
       "status": "passed"
     },
     {
-      "name": "direction credits include all course types and attributes with null-direction fallback",
+      "name": "each original term hours column is replaced in place by lecture and practice",
       "status": "passed"
     },
     {
-      "name": "NULL empty spaces and tabs default to other, known dictionary and raw values retained",
+      "name": "all course keys and fields outside semester split identical to accepted r3",
       "status": "passed"
     },
     {
-      "name": "practice hours use raw weekly/hourly durations while regular practice and units remain",
+      "name": "module columns and all statistics remain accessible and equal",
       "status": "passed"
     },
     {
-      "name": "read-only validation displays 30 rows with no exceptions",
+      "name": "regular same-term rows are summed separately, term 2 stays distinct",
       "status": "passed"
     },
     {
-      "name": "unknown practice duration remains NULL",
+      "name": "term with an incomplete source row remains unknown",
       "status": "passed"
     },
     {
-      "name": "all missing credits show zero known total and missing status",
+      "name": "sessions beyond displayed terms affect only existing last-term field",
       "status": "passed"
     },
     {
-      "name": "repeated update leaves outputs unchanged",
+      "name": "both semester components retain two decimal places",
       "status": "passed"
     },
     {
-      "name": "restore live baseline definition and retain module results",
+      "name": "scheduled experimental course with only practice allocation has zero lecture",
       "status": "passed"
     },
     {
-      "name": "15 parent modules map by ID, -1 falls back, unknown keeps ID",
+      "name": "weekly training puts all durations in practice fields in both directions",
       "status": "passed"
     },
     {
-      "name": "15 child modules map by ID with parent label retained",
+      "name": "project reclassifies all allocated hours to practice; ignores deleted and unchecked slots",
       "status": "passed"
     },
     {
-      "name": "upstream module labels flow into existing module view",
+      "name": "unscheduled course has null schedule values",
       "status": "passed"
     },
     {
-      "name": "weekly practice single valid term falls back to total without conversion",
+      "name": "incompatible units leave practice hours blank with lecture zero",
       "status": "passed"
     },
     {
-      "name": "project without checked active schedule has no semester hours",
+      "name": "packaged read-only checks return no exceptions on split rows",
       "status": "passed"
     },
     {
-      "name": "unallocated cross-term totals are not copied or split",
+      "name": "30 rows remain with no schedules or credit data",
       "status": "passed"
     },
     {
-      "name": "hour-based project maps spring and summer totals into the right columns",
+      "name": "optional sources do not affect original and new empty-term columns",
       "status": "passed"
     },
     {
-      "name": "both professional directions see one per-term allocation",
+      "name": "restore previously accepted r3 using live view backup",
       "status": "passed"
     },
     {
-      "name": "weekly practice divides by actual reference values not equal allocation",
-      "status": "passed"
-    },
-    {
-      "name": "incompatible weekly and hourly values are not added",
-      "status": "passed"
-    },
-    {
-      "name": "hour-based project falls back to explicitly allocated execution hours",
-      "status": "passed"
-    },
-    {
-      "name": "ninth term counts for last term and cannot trigger single-term fallback",
-      "status": "passed"
-    },
-    {
-      "name": "legacy multi-term reference follows backend first-year mapping",
-      "status": "passed"
-    },
-    {
-      "name": "explicit zero reference duration is preserved",
-      "status": "passed"
-    },
-    {
-      "name": "ninth term prevents whole-course fallback into only displayed term",
-      "status": "passed"
-    },
-    {
-      "name": "regular course per-term hour sum and last term remain intact",
-      "status": "passed"
-    },
-    {
-      "name": "all course keys survive zero schedules and zero time-credit data",
-      "status": "passed"
-    },
-    {
-      "name": "all course rows survive when computing full result with missing optional data",
-      "status": "passed"
-    },
-    {
-      "name": "unavailable schedule and credits produce null durations and zero known total",
+      "name": "restore module view only after restoring original import",
       "status": "passed"
     }
   ],
@@ -142,48 +102,13 @@
     "tests/fixture.sql": "77dcc3bbd5800e14c0ae0f0592597b3583a00b4ec9882bebb6997363fc1b9d75"
   },
   "mysql_version": "8.0.28",
-  "prior_import_sha256": "9002c8f94b448d11d69e9df057f360ef0e6b8b06e7b20d8d6f7dccfc93c5bbee",
+  "prior_import_sha256": "99d94dcfd2d3b804f092791469434bb1d1cc5027a847cbcc858108759a5acb2f",
   "updated_sql_sha256": {
-    "03-scheme-import.sql": "99d94dcfd2d3b804f092791469434bb1d1cc5027a847cbcc858108759a5acb2f",
-    "04-check-and-query.sql": "5c67c2be84c9bd6974f2cbdd57599a8e56d0f544c33f2910d4643c3c6389f092"
+    "01-preview-candidate.sql": "f1ba1ade69bf4f78c1f289917623369fa863634d7e2359f1e4da78c922e92e6e",
+    "02-module-view-compatibility.sql": "f3b03bda0e87f704e1b24c1afb268031834344a72957775703e11266dc84f648",
+    "03-scheme-import.sql": "ee8f2b40ecded824997b3894c7b550a81e6dabad7136adb7d4fa0d9f1c266dd3",
+    "04-check-and-query.sql": "d4b4f07ceb9eddb0f4e2fe64fdcc502e134b90f378731e6e20b345fc96c9c307"
   },
-  "ended_at_epoch": 1795592742.2400367,
-  "elapsed_seconds": 9.462738275527954,
-  "same_version_variant_comparison": {
-    "scheme-import-view-update-20261125-r2.zip": {
-      "count": 30,
-      "keys": 30,
-      "same_keys": true,
-      "all": 30
-    },
-    "scheme-import-schedule-independent.sql": {
-      "count": 30,
-      "keys": 30,
-      "same_keys": true,
-      "all": 30
-    },
-    "scheme-import-independent.sql": {
-      "count": 30,
-      "keys": 30,
-      "same_keys": true,
-      "all": 30
-    }
-  },
-  "preview": {
-    "sha256": "816d660c4c0c0656b26b48d58d2583ff63d5b0c07a77685b974f76a5b5ea6bbd",
-    "checks": [
-      {
-        "name": "read-only preview compares actual baseline to candidate",
-        "status": "passed"
-      },
-      {
-        "name": "candidate preview leaves installed old view untouched",
-        "status": "passed"
-      },
-      {
-        "name": "candidate SQL matches installed candidate on 8.0.28",
-        "status": "passed"
-      }
-    ]
-  }
+  "ended_at_epoch": 1795660151.6427522,
+  "elapsed_seconds": 6.772279739379883
 }
