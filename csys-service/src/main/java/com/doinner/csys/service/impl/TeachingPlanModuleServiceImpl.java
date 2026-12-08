@@ -84,6 +84,7 @@ import com.doinner.csys.entity.csys.model.DictContent;
 import com.doinner.csys.entity.csys.po.CourseKnowledgeUnit;
 import com.doinner.csys.service.TeachingPlanModuleService;
 import com.doinner.csys.utils.CurDictUtils;
+import com.doinner.csys.utils.AssessmentCriteriaCodec;
 import com.doinner.csys.utils.MultiValueUtils;
 import com.doinner.csys.utils.UserUtils;
 import com.doinner.csys.permission.CoursePermission;
@@ -182,6 +183,9 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
     private TeachingPlanTargetDesignMapper teachingPlanTargetDesignMapper;
 
     @Resource
+    private CoursePermissionService targetDesignPermissions;
+
+    @Resource
     private TeachingPlanPracticeItemMapper teachingPlanPracticeItemMapper;
 
     @Resource
@@ -274,10 +278,8 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
             new HashSet<>(Arrays.asList("1", "2", "3", "9"));
 
     /**
-     * 普通课程(type1/3)源课是否属公共基础：聚合被引用课程的 course_Module 多值串，
-     * 拆分后每一项均为公共基础（兼容 id(hex) 与已译名称「含公共基础」两种形态）。
-     * 聚合为空时回退源课自身 course_Module。
-     * 公共基础：目标/任务背景按 plan 单组（scheme_id 恒为 null），不按培养方案拆分。
+     * 沿用接口字段 publicFoundation 表示教学计划是否按源课程统一维护。
+     * 判断只取源课程的统设标志，与课程模块、修读要求无关。
      */
     @Override
     public boolean isPublicFoundationCourse(Long sourceCourseId) {
@@ -288,12 +290,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         if (course == null) {
             return false;
         }
-        TeachingPlanQuoteAggVo agg = teachingPlanMapper.selectQuoteAggBySourceCourseId(sourceCourseId);
-        String module = agg == null ? null : agg.getCourseModule();
-        if (StringUtils.isBlank(module)) {
-            module = course.getCourseModule();
-        }
-        return isOnlyPublicFoundationCourseModule(module);
+        return Integer.valueOf(1).equals(course.getUnifiedCourse());
     }
 
     /**
@@ -536,7 +533,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         boolean batchPublicFoundation = isPublicFoundationPlan(saveVo.getPlanId());
         Long batchSchemeId = batchPublicFoundation ? null : saveVo.getSchemeId();
         if (!batchPublicFoundation && batchSchemeId == null) {
-            throw new IllegalArgumentException("非公共基础课程批量保存目标必须指定 schemeId");
+            throw new IllegalArgumentException("非统设课程批量保存目标必须指定培养方案");
         }
         validateObjectiveBatchScheme(rows, batchSchemeId, batchPublicFoundation);
         if (plan.getPlanType() != null && plan.getPlanType() == 1 && ObjectUtils.isNotEmpty(rows)) {
@@ -554,12 +551,59 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
                 throw new IllegalArgumentException("课程目标权重合计必须等于1，当前为" + total.stripTrailingZeros().toPlainString());
             }
         }
-        teachingPlanObjectiveRefMapper.deleteByPlanAndScheme(
-                saveVo.getPlanId(), batchSchemeId, batchPublicFoundation);
-        teachingPlanObjectiveMapper.deleteByPlanAndScheme(
-                saveVo.getPlanId(), batchSchemeId, batchPublicFoundation);
-        if (ObjectUtils.isEmpty(rows)) {
-            return;
+        Map<Long, TeachingPlanObjective> existingById = new LinkedHashMap<>();
+        for (TeachingPlanObjective existing : teachingPlanObjectiveMapper.selectByPlanAndScheme(
+                saveVo.getPlanId(), batchSchemeId, batchPublicFoundation)) {
+            existingById.put(existing.getId(), existing);
+        }
+        if (rows == null) {
+            rows = Collections.emptyList();
+        }
+        Set<Long> submittedIds = new HashSet<>();
+        Set<Long> graduationIds = new LinkedHashSet<>();
+        // Validate the entire batch before deleting or updating any existing row.
+        for (TeachingPlanObjectiveSaveVo row : rows) {
+            if (row == null || row.getObjective() == null) {
+                continue;
+            }
+            TeachingPlanObjective objective = row.getObjective();
+            if (objective.getPlanId() != null && !saveVo.getPlanId().equals(objective.getPlanId())) {
+                throw new IllegalArgumentException("同一次批量保存不能混入不同教学计划的课程目标");
+            }
+            if (objective.getId() != null) {
+                if (!existingById.containsKey(objective.getId())) {
+                    throw new IllegalArgumentException("教学目标不属于当前教学计划和培养方案: " + objective.getId());
+                }
+                if (!submittedIds.add(objective.getId())) {
+                    throw new IllegalArgumentException("教学目标id重复: " + objective.getId());
+                }
+            }
+            objective.setPlanId(saveVo.getPlanId());
+            objective.setSchemeId(batchSchemeId);
+            validateObjectiveForInsert(objective, batchPublicFoundation);
+            if (row.getRefs() != null) {
+                for (TeachingPlanObjectiveRef ref : row.getRefs()) {
+                    if (ref == null) {
+                        continue;
+                    }
+                    if (ref.getGraduationId() == null) {
+                        throw new IllegalArgumentException("毕业要求id(graduationId)不能为空");
+                    }
+                    graduationIds.add(ref.getGraduationId());
+                }
+            }
+        }
+        Map<Long, StandardGraduation> graduationMap = loadGraduationMap(new ArrayList<>(graduationIds));
+        for (Long graduationId : graduationIds) {
+            if (!graduationMap.containsKey(graduationId)) {
+                throw new IllegalArgumentException("毕业要求不存在: " + graduationId);
+            }
+        }
+        for (Long existingId : existingById.keySet()) {
+            if (!submittedIds.contains(existingId)) {
+                teachingPlanObjectiveRefMapper.deleteByObjectiveId(existingId);
+                teachingPlanObjectiveMapper.deleteById(existingId);
+            }
         }
         int sort = 1;
         for (TeachingPlanObjectiveSaveVo row : rows) {
@@ -567,22 +611,17 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
                 continue;
             }
             TeachingPlanObjective objective = row.getObjective();
-            objective.setId(null);
-            objective.setPlanId(saveVo.getPlanId());
-            if (objective.getSchemeId() == null) {
-                objective.setSchemeId(batchSchemeId);
-            }
-            boolean publicFoundation = forceNullSchemeIfPublicFoundation(objective);
-            if (publicFoundation) {
-                objective.setSchemeId(null);
-            }
-            validateObjectiveForInsert(objective, publicFoundation);
             if (objective.getSort() == null) {
                 objective.setSort(sort);
             }
             sort++;
             UserUtils.reflash(objective);
-            teachingPlanObjectiveMapper.insert(objective);
+            if (objective.getId() == null) {
+                teachingPlanObjectiveMapper.insert(objective);
+            } else {
+                teachingPlanObjectiveMapper.updateById(objective);
+                teachingPlanObjectiveRefMapper.deleteByObjectiveId(objective.getId());
+            }
             insertObjectiveRefs(objective.getId(), objective.getPlanId(), objective.getSchemeId(), row.getRefs());
         }
     }
@@ -602,7 +641,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
             throw new IllegalArgumentException("目标内容不能为空");
         }
         if (!publicFoundation && objective.getSchemeId() == null) {
-            throw new IllegalArgumentException("非公共基础课程新增目标必须指定 schemeId");
+            throw new IllegalArgumentException("非统设课程新增目标必须指定培养方案");
         }
     }
 
@@ -680,7 +719,13 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         if (isPublicFoundationCourse(courseId)) {
             return listGraduationsByCourseId(courseId);
         }
-        // 1) 查该培养方案下被调用课（经 t_csys_training_scheme_ref_course）
+        CourseVo source = courseMapper.selectCourseById(courseId);
+        if (source == null) return new ArrayList<>();
+        if (!"2".equals(source.getType()) && !"4".equals(source.getType())) {
+            return schemeId == null ? new ArrayList<>() : listGraduationsByQuoteCourseIds(
+                    trainingSchemeRefCourseMapper.selectQuoteCourseIdsBySourceAndScheme(courseId, schemeId));
+        }
+        // 训练课目与实践项目保留原有候选范围。
         List<Long> quoteIds;
         if (schemeId != null) {
             quoteIds = trainingSchemeRefCourseMapper.selectQuoteCourseIdsBySourceAndScheme(courseId, schemeId);
@@ -741,6 +786,21 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
             return new ArrayList<>();
         }
         return listGraduationsByCourseIds(Collections.singletonList(courseId));
+    }
+
+    @Override
+    public Map<Long, Long> objectiveGraduationCourses(Long sourceCourseId, Long schemeId) {
+        List<Long> ids = schemeId == null ? Collections.singletonList(sourceCourseId)
+                : trainingSchemeRefCourseMapper.selectQuoteCourseIdsBySourceAndScheme(sourceCourseId, schemeId);
+        Map<Long, Long> owners = new HashMap<>();
+        if (ObjectUtils.isNotEmpty(ids)) {
+            for (CourseRefGraduation ref : courseRefGraduationMapper.selectCourseTargetRefGraduationByCourseIds(ids)) {
+                if (ref.getCourseId() != null && ref.getGraduationId() != null) {
+                    owners.merge(ref.getGraduationId(), ref.getCourseId(), Math::min);
+                }
+            }
+        }
+        return owners;
     }
 
     private List<StandardGraduation> listGraduationsByCourseIds(List<Long> courseIds) {
@@ -934,6 +994,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
             }
         }
         Map<Long, StandardGraduation> gradMap = loadGraduationMap(graduationIds);
+        Map<Long, Long> owners = objectiveGraduationCourses(teachingPlanMapper.selectById(planId).getSourceCourseId(), schemeId);
         Set<Long> bound = new HashSet<>();
         int sort = 1;
         for (TeachingPlanObjectiveRef ref : refs) {
@@ -969,9 +1030,9 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
                 ref.setGraduationBindSource("course_ref_graduation");
             }
             // objective_ref.quote_course_id NOT NULL：绑定弹框数据不带该字段，按计划 context 调用课程自动补快照
-            if (ref.getQuoteCourseId() == null) {
-                ref.setQuoteCourseId(resolvePlanQuoteCourseId(planId));
-            }
+            Long owner = owners.get(ref.getGraduationId());
+            if (owner == null) throw new IllegalArgumentException("观测点未绑定至当前课程或培养方案: " + ref.getGraduationId());
+            ref.setQuoteCourseId(owner);
             UserUtils.reflash(ref);
             teachingPlanObjectiveRefMapper.insert(ref);
         }
@@ -2532,6 +2593,45 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CoursePermission(resource = PLAN, value = "#p0")
+    public List<Long> saveKnowledgeDesignsBatch(Long planId, List<TeachingPlanTargetDesign> rows) {
+        if (planId == null || rows == null || rows.isEmpty()) {
+            throw new IllegalArgumentException("planId 和 rows 不能为空");
+        }
+        Set<Long> ids = new HashSet<>();
+        for (TeachingPlanTargetDesign row : rows) {
+            if (row == null || !"1".equals(row.getDesignTypeCode())
+                    || (row.getPlanId() != null && !planId.equals(row.getPlanId()))) {
+                throw new IllegalArgumentException("仅支持当前教学计划的知识目标设计");
+            }
+            row.setPlanId(planId);
+            if (row.getId() != null) {
+                TeachingPlanTargetDesign existing = teachingPlanTargetDesignMapper.selectById(row.getId());
+                if (!ids.add(row.getId()) || existing == null || !planId.equals(existing.getPlanId())
+                        || !"1".equals(existing.getDesignTypeCode())) {
+                    throw new IllegalArgumentException("设计ID重复、不存在或不属于当前计划知识目标");
+                }
+                targetDesignPermissions.validateRequest(TARGET_DESIGN, row);
+            }
+            targetDesignPermissions.validatePlanScope(PLAN, planId, row);
+            targetDesignPermissions.requireSamePlan(OBJECTIVE, row.getObjectiveId(), planId);
+            prepareTargetDesignForWrite(row);
+        }
+        List<Long> savedIds = new ArrayList<>();
+        for (TeachingPlanTargetDesign row : rows) {
+            UserUtils.reflash(row);
+            int affected = row.getId() == null ? teachingPlanTargetDesignMapper.insert(row)
+                    : teachingPlanTargetDesignMapper.updateById(row);
+            if (affected != 1 || row.getId() == null) {
+                throw new IllegalStateException("知识目标设计保存失败");
+            }
+            savedIds.add(row.getId());
+        }
+        return savedIds;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     @CoursePermission(resource = TARGET_DESIGN, value = "#p0")
     public void deleteTargetDesign(Long id) {
         teachingPlanTargetDesignMapper.deleteById(id);
@@ -2867,6 +2967,8 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
             assessment.setMethod(null);
             assessment.setMechanism(null);
             assessment.setScoreSystem(null);
+        } else {
+            AssessmentCriteriaCodec.validate(assessment, CurDictUtils.getDictData("sys_assessment_mechanism"));
         }
     }
 

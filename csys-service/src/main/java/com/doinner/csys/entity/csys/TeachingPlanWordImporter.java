@@ -16,6 +16,7 @@ import com.doinner.csys.domain.TeachingPlanTrainingPurpose;
 import com.doinner.csys.domain.vo.TeachingPlanImportIssueVo;
 import com.doinner.csys.domain.vo.TeachingPlanSchemeVo;
 import com.doinner.csys.entity.csys.po.CourseKnowledgeUnit;
+import com.doinner.csys.utils.AssessmentCriteriaCodec;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.poi.xwpf.usermodel.BodyElementType;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
@@ -45,6 +46,7 @@ import java.util.stream.Collectors;
  * 只做解析，不落库；匹配失败写入 issues，调用方决定跳过策略。
  */
 public class TeachingPlanWordImporter {
+    static final String SCHEME_PREFIX = "csys-objective-scheme:";
 
     public static final int DOC_TYPE_COURSE = CourseTeachingPlanGenerator.DOC_TYPE_COURSE;
     public static final int DOC_TYPE_PRACTICE_SUBJECT = CourseTeachingPlanGenerator.DOC_TYPE_PRACTICE_SUBJECT;
@@ -125,6 +127,7 @@ public class TeachingPlanWordImporter {
     }
 
     public static class ParsedObjective {
+        private String documentKey;
         public TeachingPlanObjective objective = new TeachingPlanObjective();
         public List<String> graduationNames = new ArrayList<>();
         public List<ParsedObjectiveAssessment> assessments = new ArrayList<>();
@@ -249,7 +252,7 @@ public class TeachingPlanWordImporter {
                 if (grid.isEmpty()) {
                     continue;
                 }
-                dispatchTable(section, subSection, pendingSchemeTitle, grid, result, ctx);
+                dispatchTable(section, subSection, pendingSchemeTitle, table, grid, result, ctx);
                 // 方案小标题只作用于紧随其后的目标/任务背景表（含 type2 训练目的节，保持对称清理）
                 if (section.contains("目标与支撑毕业要求") || section.contains("任务背景")
                         || section.contains("训练目的")) {
@@ -273,7 +276,7 @@ public class TeachingPlanWordImporter {
     }
 
     private void dispatchTable(String section, String subSection, String schemeTitle,
-                               List<List<String>> grid, ParseResult result, ParseContext ctx) {
+                               XWPFTable table, List<List<String>> grid, ParseResult result, ParseContext ctx) {
         String header = joinHeader(grid.get(0));
         // 基本信息：含课程名称/课目名称/项目名称
         if (headerContains(grid, "课程名称") || headerContains(grid, "课目名称")
@@ -290,13 +293,35 @@ public class TeachingPlanWordImporter {
         }
         // 目标与支撑毕业要求
         if (header.contains("目标类型") && header.contains("支撑毕业要求")) {
-            parseObjectives(grid, schemeTitle, result, ctx);
+            String caption = table.getCTTbl().getTblPr() != null && table.getCTTbl().getTblPr().isSetTblCaption()
+                    ? table.getCTTbl().getTblPr().getTblCaption().getVal() : "";
+            Long markedScheme = null;
+            if (caption != null && caption.startsWith(SCHEME_PREFIX)) {
+                for (TeachingPlanSchemeVo scheme : ctx.schemes) {
+                    if (scheme.getSchemeId() != null && caption.equals(SCHEME_PREFIX + scheme.getSchemeId())) {
+                        markedScheme = scheme.getSchemeId();
+                        if (StringUtils.isNotBlank(schemeTitle) && !schemeTitle.equals(buildSchemeTitle(scheme))
+                                && !schemeTitle.equals("培养方案 " + markedScheme)) markedScheme = null;
+                        break;
+                    }
+                }
+                if (ctx.publicFoundation || markedScheme == null) {
+                    result.issues.add(TeachingPlanImportIssueVo.error(section, schemeTitle, "schemeId",
+                            "目标表的培养方案标识与当前课程或方案小标题不一致，请核对后重新导入"));
+                    return;
+                }
+            } else if (ctx.publicFoundation && StringUtils.isNotBlank(schemeTitle)) {
+                result.issues.add(TeachingPlanImportIssueVo.error(section, schemeTitle, "schemeId",
+                        "统设课程不能导入按专业区分的课程目标表"));
+                return;
+            }
+            parseObjectives(table, grid, schemeTitle, markedScheme, result, ctx);
             return;
         }
         // 课程目标达成考核评价设计：课程目标 | 过程性/终结性考核占比 | 课程目标权重 | 考核评价内容
         if (header.contains("课程目标") && header.contains("课程目标权重")
                 && header.contains("考核评价内容")) {
-            parseObjectiveAssessmentDesign(grid, result);
+            parseObjectiveAssessmentDesign(table, grid, result, ctx);
             return;
         }
         // 教学内容 type1
@@ -416,7 +441,7 @@ public class TeachingPlanWordImporter {
         }
     }
 
-    private void parseObjectives(List<List<String>> grid, String schemeTitle,
+    private void parseObjectives(XWPFTable table, List<List<String>> grid, String schemeTitle, Long markedScheme,
                                  ParseResult result, ParseContext ctx) {
         // 非公共基础且课程未被任何培养方案引用：目标无处归属（scheme_id 为空在前端不可见），整组跳过
         if (!ctx.publicFoundation && (ctx.schemes == null || ctx.schemes.isEmpty())) {
@@ -424,7 +449,7 @@ public class TeachingPlanWordImporter {
                     "课程未被任何培养方案引用，目标无法归属培养方案，该组目标跳过；请先在培养方案中挂接该课程后重新导入"));
             return;
         }
-        Long schemeId = resolveSchemeId(schemeTitle, result, ctx);
+        Long schemeId = markedScheme != null ? markedScheme : resolveSchemeId(schemeTitle, result, ctx);
         if (schemeId == null && !ctx.publicFoundation && schemeTitle != null) {
             // 已记 ERROR，整组跳过
             return;
@@ -458,6 +483,7 @@ public class TeachingPlanWordImporter {
                 continue;
             }
             ParsedObjective po = new ParsedObjective();
+            po.documentKey = objectiveBookmark(table, r, 1, "CsysGoal_");
             po.schemeTitle = schemeTitle;
             po.objective.setSchemeId(schemeId);
             po.objective.setContent(content.trim());
@@ -478,7 +504,15 @@ public class TeachingPlanWordImporter {
         }
     }
 
-    private void parseObjectiveAssessmentDesign(List<List<String>> grid, ParseResult result) {
+    private String objectiveBookmark(XWPFTable table, int row, int col, String prefix) {
+        XWPFTableCell cell = table.getRow(row).getCell(col);
+        if (cell == null) return null;
+        return cell.getParagraphs().stream().flatMap(p -> p.getCTP().getBookmarkStartList().stream())
+                .map(b -> b.getName()).filter(n -> n != null && n.startsWith(prefix))
+                .map(n -> n.substring(prefix.length())).findFirst().orElse(null);
+    }
+
+    private void parseObjectiveAssessmentDesign(XWPFTable table, List<List<String>> grid, ParseResult result, ParseContext ctx) {
         if (grid.size() < 2) {
             return;
         }
@@ -507,9 +541,20 @@ public class TeachingPlanWordImporter {
             if (StringUtils.isBlank(objectiveText) || objectiveText.contains("考核评价项总占比")) {
                 continue;
             }
-            ParsedObjective objective = findObjective(result, objectiveText);
+            String key = objectiveBookmark(table, r, 0, "CsysRef_");
+            List<ParsedObjective> matches = result.objectives.stream()
+                    .filter(o -> o.objective != null && objectiveText.trim().equals(StringUtils.trimToEmpty(o.objective.getContent())))
+                    .filter(o -> key == null || key.equals(o.documentKey)).collect(Collectors.toList());
+            if (matches.size() > 1 || (matches.isEmpty() && (key != null ||
+                    (!ctx.publicFoundation && ctx.schemes.size() != 1)))) {
+                result.issues.add(TeachingPlanImportIssueVo.error("考核评价", objectiveText, "objectiveId",
+                        "无法唯一确定考核项对应的课程目标，请核对专业和目标内容"));
+                continue;
+            }
+            ParsedObjective objective = matches.isEmpty() ? null : matches.get(0);
             if (objective == null) {
                 objective = new ParsedObjective();
+                if (!ctx.publicFoundation) objective.objective.setSchemeId(ctx.schemes.get(0).getSchemeId());
                 objective.objective.setContent(objectiveText);
                 objective.objective.setSourceMode(2);
                 objective.objective.setSort(result.objectives.size() + 1);
@@ -534,17 +579,6 @@ public class TeachingPlanWordImporter {
         }
     }
 
-    private ParsedObjective findObjective(ParseResult result, String content) {
-        String normalized = content == null ? "" : content.trim();
-        for (ParsedObjective objective : result.objectives) {
-            if (objective != null && objective.objective != null
-                    && normalized.equals(StringUtils.trimToEmpty(objective.objective.getContent()))) {
-                return objective;
-            }
-        }
-        return null;
-    }
-
     private Long resolveSchemeId(String schemeTitle, ParseResult result, ParseContext ctx) {
         if (ctx.publicFoundation) {
             return null;
@@ -556,25 +590,15 @@ public class TeachingPlanWordImporter {
             return null;
         }
         String title = schemeTitle.trim();
-        // 精确匹配 buildSchemeTitle
-        for (TeachingPlanSchemeVo s : ctx.schemes) {
-            if (s == null) {
-                continue;
-            }
-            String built = buildSchemeTitle(s);
-            if (title.equals(built)) {
-                return s.getSchemeId();
-            }
+        List<Long> matches = ctx.schemes.stream().filter(Objects::nonNull)
+                .filter(s -> title.equals(buildSchemeTitle(s))).map(TeachingPlanSchemeVo::getSchemeId)
+                .distinct().collect(Collectors.toList());
+        if (matches.isEmpty()) {
+            matches = ctx.schemes.stream().filter(Objects::nonNull)
+                    .filter(s -> StringUtils.isNotBlank(s.getSchemeName()) && title.contains(s.getSchemeName()))
+                    .map(TeachingPlanSchemeVo::getSchemeId).distinct().collect(Collectors.toList());
         }
-        // 模糊：包含方案名
-        for (TeachingPlanSchemeVo s : ctx.schemes) {
-            if (s == null || StringUtils.isBlank(s.getSchemeName())) {
-                continue;
-            }
-            if (title.contains(s.getSchemeName())) {
-                return s.getSchemeId();
-            }
-        }
+        if (matches.size() == 1) return matches.get(0);
         result.issues.add(TeachingPlanImportIssueVo.error("四、课程目标与支撑毕业要求", schemeTitle, "schemeId",
                 "无法匹配培养方案小标题「" + schemeTitle + "」，该组目标跳过。可用小标题："
                         + String.join(" / ", availableSchemeTitles(ctx))));
@@ -688,17 +712,20 @@ public class TeachingPlanWordImporter {
     }
 
     private void parseKnowledgeDesign(List<List<String>> grid, ParseResult result, ParseContext ctx) {
-        // 序号|知识单元|知识点|支撑的课程知识目标|教学内容|教学环节|教法|学法|学时
+        // 新表逐点独立；旧表仍按序号还原多知识点设计。
+        boolean numbered = "序号".equals(cell(grid.get(0), 0));
+        int offset = numbered ? 1 : 0;
         TeachingPlanTargetDesign current = null;
         List<TeachingPlanTargetDesign.KnowledgePointItem> points = null;
         Integer currentSeq = null;
         for (int r = 1; r < grid.size(); r++) {
             List<String> row = grid.get(r);
-            if (isAllBlank(row)) {
+            // 单元学时会回填到占位行，不能据此认定知识点已配置设计。
+            if (isAllBlank(row) || (!numbered && isPlaceholderDesignRow(row.subList(0, Math.min(7, row.size())), 2))) {
                 continue;
             }
-            Integer seqNum = parseInt(cell(row, 0));
-            boolean newGroup = current == null
+            Integer seqNum = numbered ? parseInt(cell(row, 0)) : null;
+            boolean newGroup = !numbered || current == null
                     || (seqNum != null && (currentSeq == null || !seqNum.equals(currentSeq)));
             if (newGroup) {
                 if (current != null) {
@@ -710,16 +737,16 @@ public class TeachingPlanWordImporter {
                 currentSeq = seqNum;
                 current.setDesignTypeCode(mapDesignTypeCode("知识目标", ctx));
                 current.setSort(seqNum != null ? seqNum : result.targetDesigns.size() + 1);
-                current.setObjectiveText(cell(row, 3));
-                current.setContentText(cell(row, 4));
-                current.setTeachingLink(reverseDictMulti(cell(row, 5), "sys_plan_teaching_link", ctx, result, "六、达成设计"));
-                current.setTeachingMethod(reverseDictMulti(cell(row, 6), "sys_plan_teaching_method", ctx, result, "六、达成设计"));
-                current.setLearningMethod(reverseDictMulti(cell(row, 7), "sys_plan_learning_method", ctx, result, "六、达成设计"));
-                current.setHours(parseDecimal(cell(row, 8)));
+                current.setObjectiveText(designImportCell(row, offset + 2, numbered));
+                current.setContentText(designImportCell(row, offset + 3, numbered));
+                current.setTeachingLink(reverseDictMulti(designImportCell(row, offset + 4, numbered), "sys_plan_teaching_link", ctx, result, "六、达成设计"));
+                current.setTeachingMethod(reverseDictMulti(designImportCell(row, offset + 5, numbered), "sys_plan_teaching_method", ctx, result, "六、达成设计"));
+                current.setLearningMethod(reverseDictMulti(designImportCell(row, offset + 6, numbered), "sys_plan_learning_method", ctx, result, "六、达成设计"));
+                current.setHours(parseDecimal(designImportCell(row, offset + 7, numbered)));
             }
             TeachingPlanTargetDesign.KnowledgePointItem item = new TeachingPlanTargetDesign.KnowledgePointItem();
-            String unitName = cell(row, 1);
-            String pointName = cell(row, 2);
+            String unitName = designImportCell(row, offset, numbered);
+            String pointName = designImportCell(row, offset + 1, numbered);
             item.setKnowledgeUnitName(unitName);
             item.setKnowledgePointName(pointName);
             matchKnowledgeUnit(item, unitName, ctx, result);
@@ -773,25 +800,40 @@ public class TeachingPlanWordImporter {
     }
 
     private void parseAbilityQualityDesign(List<List<String>> grid, String designType, ParseResult result) {
-        // 序号|目标|观测点|教学内容|教学设计
+        boolean numbered = "序号".equals(cell(grid.get(0), 0));
+        int offset = numbered ? 1 : 0;
         for (int r = 1; r < grid.size(); r++) {
             List<String> row = grid.get(r);
             if (isAllBlank(row)) {
                 continue;
             }
-            String objectiveText = cell(row, 1);
-            if (StringUtils.isBlank(objectiveText) && StringUtils.isBlank(cell(row, 2))) {
+            String objectiveText = designImportCell(row, offset, numbered);
+            if (numbered ? StringUtils.isBlank(objectiveText) && StringUtils.isBlank(cell(row, offset + 1))
+                    : isPlaceholderDesignRow(row, 0)) {
                 continue;
             }
             TeachingPlanTargetDesign d = new TeachingPlanTargetDesign();
             d.setDesignTypeCode(designType);
-            d.setSort(parseInt(cell(row, 0)) != null ? parseInt(cell(row, 0)) : result.targetDesigns.size() + 1);
+            Integer seq = numbered ? parseInt(cell(row, 0)) : null;
+            d.setSort(seq != null ? seq : result.targetDesigns.size() + 1);
             d.setObjectiveText(objectiveText);
-            d.setObservationPoint(cell(row, 2));
-            d.setContentText(cell(row, 3));
-            d.setTeachingDesign(cell(row, 4));
+            d.setObservationPoint(designImportCell(row, offset + 1, numbered));
+            d.setContentText(designImportCell(row, offset + 2, numbered));
+            d.setTeachingDesign(designImportCell(row, offset + 3, numbered));
             result.targetDesigns.add(d);
         }
+    }
+
+    private String designImportCell(List<String> row, int column, boolean numbered) {
+        String value = cell(row, column);
+        return !numbered && "-".equals(value) ? "" : value;
+    }
+
+    private boolean isPlaceholderDesignRow(List<String> row, int start) {
+        for (int c = start; c < row.size(); c++) {
+            if (StringUtils.isNotBlank(designImportCell(row, c, false))) return false;
+        }
+        return true;
     }
 
     private void parsePracticeItems(List<List<String>> grid, ParseResult result) {
@@ -914,7 +956,7 @@ public class TeachingPlanWordImporter {
                 a.setAssessmentItem(cell(row, 1));
                 a.setAssessedContent(cell(row, 2));
                 a.setWeight(parseDecimal(cell(row, 3)));
-                a.setStandard(cell(row, 4));
+                a.setStandard(rawCell(row, 4));
                 a.setAssessmentCategory(5);
             } else if (hasCategoryColumn) {
                 if ("终结性考核".equals(c0) || "过程性考核".equals(c0)) {
@@ -926,7 +968,7 @@ public class TeachingPlanWordImporter {
                 a.setMethod(cell(row, 2));
                 splitMechanism(cell(row, 3), a);
                 a.setWeight(parseDecimal(cell(row, 4)));
-                a.setStandard(cell(row, 5));
+                a.setStandard(rawCell(row, 5));
             } else {
                 // 实验课程、实践训练课目的表格没有终结性/过程性分类列，
                 // 根据已识别的 Word 文档类型补齐对应的考核类别。
@@ -935,7 +977,7 @@ public class TeachingPlanWordImporter {
                 a.setMethod(cell(row, 1));
                 splitMechanism(cell(row, 2), a);
                 a.setWeight(parseDecimal(cell(row, 3)));
-                a.setStandard(cell(row, 4));
+                a.setStandard(rawCell(row, 4));
             }
             // 模板会预置成果类型空行；仅有类型、没有任何用户填写内容时不落库。
             if (isOutcome && StringUtils.isBlank(a.getAssessmentItem())
@@ -945,6 +987,12 @@ public class TeachingPlanWordImporter {
             }
             if (!isOutcome && StringUtils.isBlank(a.getAssessmentItem())) {
                 continue;
+            }
+            if (!isOutcome) {
+                a.setStandard(AssessmentCriteriaCodec.fromWord(a.getStandard(),
+                        AssessmentCriteriaCodec.effectiveMechanism(a), ctx.dictLabelToValue));
+                a.setMechanism(AssessmentCriteriaCodec.mechanismFromWord(a.getMechanism(), ctx.dictLabelToValue));
+                a.setScoreSystem(AssessmentCriteriaCodec.mechanismFromWord(a.getScoreSystem(), ctx.dictLabelToValue));
             }
             a.setSort(result.assessments.size() + 1);
             result.assessments.add(a);
@@ -1007,6 +1055,9 @@ public class TeachingPlanWordImporter {
             b.setPublishTime(cell(row, 5));
             b.setIsbn(cell(row, 6));
             b.setPublishMethod(reverseDict(cell(row, 7), "sys_publication_method", ctx));
+            b.setSecurityClassification(reverseDict(cell(row, 8), "sys_textbook_security_classification", ctx));
+            b.setPoliticalTheoryTextbook(reverseDict(cell(row, 9), "sys_textbook_political_theory", ctx));
+            b.setTextbookSource(reverseDict(cell(row, 10), "sys_textbook_source", ctx));
             if (StringUtils.isBlank(b.getName()) && StringUtils.isBlank(b.getMaterialNature())) {
                 continue;
             }
@@ -1398,7 +1449,13 @@ public class TeachingPlanWordImporter {
             List<XWPFTableCell> tcs = row.getTableCells();
             for (int c = 0; c < tcs.size(); c++) {
                 XWPFTableCell cell = tcs.get(c);
-                String text = norm(cell.getText());
+                String header = grid.isEmpty() ? "" : joinHeader(grid.get(0));
+                // The course table merges its first two header cells; standard is still the last data cell.
+                boolean assessmentStandard = c == tcs.size() - 1
+                        && (header.contains("评价标准") || header.contains("评价准则"));
+                String text = assessmentStandard
+                        ? cell.getParagraphs().stream().map(XWPFParagraph::getText).collect(Collectors.joining("\n"))
+                        : norm(cell.getText());
                 // 纵向合并：空且 vMerge continue → 取上行
                 if (StringUtils.isBlank(text) && lastRow != null && c < lastRow.size() && isVMergeContinue(cell)) {
                     text = lastRow.get(c);
@@ -1449,11 +1506,15 @@ public class TeachingPlanWordImporter {
     }
 
     private String cell(List<String> row, int idx) {
+        return rawCell(row, idx).trim();
+    }
+
+    private String rawCell(List<String> row, int idx) {
         if (row == null || idx < 0 || idx >= row.size()) {
             return "";
         }
         String v = row.get(idx);
-        return v == null ? "" : v.trim();
+        return v == null ? "" : v;
     }
 
     private boolean isAllBlank(List<String> row) {

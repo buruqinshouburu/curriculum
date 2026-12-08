@@ -34,6 +34,7 @@ import com.doinner.csys.domain.StandardGraduation;
 import com.doinner.csys.domain.StandardMajor;
 import com.doinner.csys.domain.TeachingPlan;
 import com.doinner.csys.domain.TeachingPlanAssessment;
+import com.doinner.csys.utils.AssessmentCriteriaCodec;
 import com.doinner.csys.domain.TeachingPlanCondition;
 import com.doinner.csys.domain.TeachingPlanContent;
 import com.doinner.csys.domain.TeachingPlanObjective;
@@ -79,9 +80,11 @@ import com.doinner.csys.entity.csys.model.CourseTeachingPlanModel;
 import com.doinner.csys.entity.csys.model.DictContent;
 import com.doinner.csys.entity.csys.po.CourseKnowledgeUnit;
 import com.doinner.csys.service.CommonService;
+import com.doinner.csys.service.IKnowledgeUnitService;
 import com.doinner.csys.service.TeachingPlanModuleService;
 import com.doinner.csys.service.TeachingPlanService;
 import com.doinner.csys.utils.CurDictUtils;
+import com.doinner.csys.utils.MultiValueUtils;
 import com.doinner.csys.utils.UserUtils;
 import com.doinner.csys.permission.CoursePermission;
 import com.doinner.csys.permission.CoursePermissionException;
@@ -170,6 +173,9 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
     private static final String DICT_TEXTBOOK_NATURE = "sys_textbook_nature";
     /** 出版方式字典 type */
     private static final String DICT_PUBLICATION_METHOD = "sys_publication_method";
+    private static final String DICT_TEXTBOOK_SECURITY = "sys_textbook_security_classification";
+    private static final String DICT_TEXTBOOK_POLITICAL_THEORY = "sys_textbook_political_theory";
+    private static final String DICT_TEXTBOOK_SOURCE = "sys_textbook_source";
     /** 条件类型字典 type */
     private static final String DICT_CONDITION_TYPE = "sys_condition_type";
     /** 开课学期字典 type */
@@ -268,6 +274,9 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
 
     @Resource
     private TeachingPlanModuleService teachingPlanModuleService;
+
+    @Resource
+    private IKnowledgeUnitService knowledgeUnitService;
 
     @Resource
     private CommonService commonService;
@@ -476,6 +485,12 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
     @Override
     public TeachingPlanDetailVo getDetail(Long courseId, Long teachingPlanId) {
         // 课程相关字段一律实时取 t_csys_course / 被引用侧聚合（含 enabledTerm=course.version）；plan 仅贡献 teachingPlanId/scoreRule
+        if (teachingPlanId == null && courseId != null) {
+            TeachingPlan existing = teachingPlanMapper.selectBySourceCourseId(courseId);
+            if (existing != null) {
+                teachingPlanId = existing.getId();
+            }
+        }
         TeachingPlanDetailVo detail = teachingPlanId != null
                 ? teachingPlanMapper.selectDetailByPlanId(teachingPlanId)
                 : teachingPlanMapper.selectDetailByCourseId(courseId);
@@ -495,9 +510,8 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             // 源课程：用于公共基础判定 + 适用专业「通识通用」规则（适用对象已由 SQL 取源课程值）
             Long srcCourseId = courseId != null ? courseId : detail.getCourseId();
             CourseVo srcCourse = srcCourseId == null ? null : courseMapper.selectCourseById(srcCourseId);
-            // 公共基础标记：按源课 course_Module 原 id 判定（detail.courseModule 已是名称）
-            detail.setPublicFoundation(srcCourse != null
-                    && isPublicFoundationCourseModuleValue(srcCourse.getCourseModule()));
+            // 与目标保存使用同一分类规则，避免详情省略 schemeId 后保存却要求必传。
+            detail.setPublicFoundation(teachingPlanModuleService.isPublicFoundationCourse(srcCourseId));
             // 适用专业：普通课程(type1/3)聚合课程模块「全部」为公共基础、或实践训练课目(type2)课目模块(location)值∈{1,2,3,9}
             // 时固定「通识通用」；否则取聚合适用专业。rawModule 为 detail 聚合的被引用课程 c2 多值串(因不同方案引用模块可能不同)
             detail.setMajorName(resolveApplicableMajor(srcCourse, rawModule, detail.getMajorName()));
@@ -1126,10 +1140,11 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
 
             // 第四节目标分组（数据驱动）：按目标实际 scheme_id 分布分组，不再按课程模块预判。
-            // 只有 scheme_id 为空的目标 -> 单组单表(无小标题)；
-            // 出现任一非空 scheme_id -> 每个 scheme_id 一张表(null 组标题「通用」，非 null 组带方案小标题)。
+            // 只有一个实际有数据的专业类时导出单表；多个专业类时按方案分组展示。
+            boolean publicFoundation = detail != null && detail.getPublicFoundation() != null
+                    ? detail.getPublicFoundation() : Integer.valueOf(1).equals(course.getUnifiedCourse());
             List<CourseTeachingPlanModel.SchemeObjectiveGroup> groups =
-                    buildSchemeObjectiveGroups(planId, schemes);
+                    buildSchemeObjectiveGroups(planId, schemes, publicFoundation);
             m.setSchemeObjectiveGroups(groups);
             // 兼容旧字段：保留首组，供 type2/3 等仍读 objectives 的逻辑使用
             if (!groups.isEmpty()) {
@@ -1170,6 +1185,23 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             // 一次取 plan 下全量，由生成器按 designTypeName(字典 label) 分流到知识/能力/素质三表
             List<TeachingPlanTargetDesign> designs =
                     teachingPlanModuleService.listTargetDesign(planId, null, null);
+            if (Objects.equals(m.getDocType(), CourseTeachingPlanGenerator.DOC_TYPE_COURSE)) {
+                if (!publicFoundation) {
+                    // 前端按当前引用方案顺序合并；未引用或空 scheme 的设计不显示。
+                    List<TeachingPlanTargetDesign> ordered = new ArrayList<>();
+                    Set<Long> seenSchemes = new LinkedHashSet<>();
+                    if (ObjectUtils.isNotEmpty(schemes) && ObjectUtils.isNotEmpty(designs)) {
+                        for (TeachingPlanSchemeVo scheme : schemes) {
+                            if (scheme == null || scheme.getSchemeId() == null || !seenSchemes.add(scheme.getSchemeId())) continue;
+                            for (TeachingPlanTargetDesign design : designs) {
+                                if (design != null && Objects.equals(scheme.getSchemeId(), design.getSchemeId())) ordered.add(design);
+                            }
+                        }
+                    }
+                    designs = ordered;
+                }
+                m.setKnowledgeUnits(knowledgeUnitService.listByCourseId(course.getId()));
+            }
             // 表内教学环节/教法/学法 + 设计类型：字典编码译为 label（可多值顿号/逗号分隔）
             translateTargetDesignDictFields(designs);
             m.setTargetDesigns(designs);
@@ -1241,14 +1273,14 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
      * 非公共基础时由目标数据 scheme_id 分布决定单组/多组。
      */
     private List<CourseTeachingPlanModel.SchemeObjectiveGroup> buildSchemeObjectiveGroups(
-            Long planId, List<TeachingPlanSchemeVo> schemes) {
+            Long planId, List<TeachingPlanSchemeVo> schemes, boolean unified) {
         List<CourseTeachingPlanModel.SchemeObjectiveGroup> groups = new ArrayList<>();
         if (planId == null) {
             return groups;
         }
-        // onlyNullScheme=false + schemeId=null -> 不过滤 scheme，全量取 plan 下目标
+        // 与编辑页相同：统设只读取通用目标，不将历史专业目标混入单表。
         List<TeachingPlanObjective> all =
-                teachingPlanObjectiveMapper.selectByPlanAndScheme(planId, null, false);
+                teachingPlanObjectiveMapper.selectByPlanAndScheme(planId, null, unified);
         if (ObjectUtils.isEmpty(all)) {
             CourseTeachingPlanModel.SchemeObjectiveGroup g =
                     new CourseTeachingPlanModel.SchemeObjectiveGroup();
@@ -1257,9 +1289,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             groups.add(g);
             return groups;
         }
-        // 公共基础（聚合 course_Module 全部为公共基础）：强制单组单表，不按培养方案区分，
-        // 兼容历史数据仍带 scheme_id 的场景（合并进单组，标题不显示）
-        if (isPublicFoundationPlan(planId)) {
+        if (unified) {
             CourseTeachingPlanModel.SchemeObjectiveGroup g =
                     new CourseTeachingPlanModel.SchemeObjectiveGroup();
             g.setSchemeId(null);
@@ -1284,8 +1314,8 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
             byScheme.computeIfAbsent(o.getSchemeId(), k -> new ArrayList<>()).add(o);
         }
-        // 是否多组：存在任一非空 scheme_id
-        boolean multi = byScheme.keySet().stream().anyMatch(Objects::nonNull);
+        // 只有实际保存了多个专业类的数据时才显示专业维度；单专业数据按普通单表导出。
+        boolean multi = byScheme.values().stream().filter(ObjectUtils::isNotEmpty).count() > 1;
         // 排序：null 组最前；非 null 组按 schemes 列表顺序；schemes 未覆盖的兜底追加
         List<Long> orderedSchemeIds = new ArrayList<>();
         if (byScheme.containsKey(null)) {
@@ -1628,12 +1658,28 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                 continue;
             }
             d.setTeachingLink(translateDictJoined(d.getTeachingLink(), linkMap));
-            d.setTeachingMethod(translateDictJoined(d.getTeachingMethod(), methodMap));
-            d.setLearningMethod(translateDictJoined(d.getLearningMethod(), learningMap));
+            d.setTeachingMethod(translateTargetDesignMethods(d.getTeachingMethod(), methodMap));
+            d.setLearningMethod(translateTargetDesignMethods(d.getLearningMethod(), learningMap));
             // design_type_code 存字典 value(如 1/2/3)，译成中文 label 填 designTypeName，
             // 供生成器按"知识/能力/素质"分流；已是中文或字典未命中时保留原文
             d.setDesignTypeName(translateDictJoined(d.getDesignTypeCode(), targetTypeMap));
         }
+    }
+
+    private String translateTargetDesignMethods(String raw, Map<String, String> valueToLabel) {
+        if (StringUtils.isBlank(raw)) {
+            return raw;
+        }
+        String trimmed = raw.trim();
+        // 完整 label 可能包含 "/"；只拆原编码，不再拆译名。
+        if (valueToLabel.containsKey(trimmed) || valueToLabel.containsValue(trimmed)) {
+            return translateDictJoined(trimmed, valueToLabel);
+        }
+        return MultiValueUtils.split(raw).stream()
+                .map(code -> translateDictJoined(code, valueToLabel))
+                .filter(StringUtils::isNotBlank)
+                .distinct()
+                .collect(Collectors.joining(MultiValueUtils.JOINER));
     }
 
     /**
@@ -1665,16 +1711,19 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
             a.setAssessmentItem(translateDictJoined(a.getAssessmentItem(), itemMap));
             a.setMethod(translateDictJoined(a.getMethod(), methodMap));
-            a.setMechanism(translateDictJoined(a.getMechanism(), mechanismMap));
+            a.setMechanism(AssessmentCriteriaCodec.mechanismLabel(a.getMechanism(), mechanismMap));
             // 成绩评定制也可能存字典 value，写入评定机制列前一并翻译
-            a.setScoreSystem(translateDictJoined(a.getScoreSystem(), mechanismMap));
-            // 评价标准多值存逗号串：按 sys_evaluation_standard 译 label 后仍用 , 拼接
-            a.setStandard(translateDictJoined(a.getStandard(), standardMap, ","));
+            a.setScoreSystem(AssessmentCriteriaCodec.mechanismLabel(a.getScoreSystem(), mechanismMap));
+            // JSON 内的字典值、标点与空白属于教师原文，不能按旧逗号串拆分。
+            if (AssessmentCriteriaCodec.isGraded(AssessmentCriteriaCodec.effectiveMechanism(a))
+                    && !AssessmentCriteriaCodec.isJson(a.getStandard())) {
+                a.setStandard(AssessmentCriteriaCodec.translateLegacy(a.getStandard(), standardMap));
+            }
         }
     }
 
     /**
-     * 教材表：教材性质/出版方式 字典编码译为 label。
+     * 教材表的字典编码译为 label，包括三个可选教材属性。
      * 已是 label 或未命中字典时保留原文。
      */
     private void translateTextbookDictFields(List<TeachingPlanTextbook> textbooks) {
@@ -1683,12 +1732,18 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         }
         Map<String, String> natureMap = dictValueToLabelMap(DICT_TEXTBOOK_NATURE);
         Map<String, String> publishMap = dictValueToLabelMap(DICT_PUBLICATION_METHOD);
+        Map<String, String> securityMap = dictValueToLabelMap(DICT_TEXTBOOK_SECURITY);
+        Map<String, String> politicalTheoryMap = dictValueToLabelMap(DICT_TEXTBOOK_POLITICAL_THEORY);
+        Map<String, String> sourceMap = dictValueToLabelMap(DICT_TEXTBOOK_SOURCE);
         for (TeachingPlanTextbook b : textbooks) {
             if (b == null) {
                 continue;
             }
             b.setMaterialNature(translateDictJoined(b.getMaterialNature(), natureMap));
             b.setPublishMethod(translateDictJoined(b.getPublishMethod(), publishMap));
+            b.setSecurityClassification(translateDictJoined(b.getSecurityClassification(), securityMap));
+            b.setPoliticalTheoryTextbook(translateDictJoined(b.getPoliticalTheoryTextbook(), politicalTheoryMap));
+            b.setTextbookSource(translateDictJoined(b.getTextbookSource(), sourceMap));
         }
     }
 
@@ -2379,6 +2434,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                 DICT_ASSESSMENT_ITEM, DICT_ASSESSMENT_METHOD, DICT_ASSESSMENT_MECHANISM, DICT_EVALUATION_STANDARD,
                 DICT_PLAN_OUTCOME_TYPE,
                 DICT_TEXTBOOK_NATURE, DICT_PUBLICATION_METHOD, DICT_CONDITION_TYPE,
+                DICT_TEXTBOOK_SECURITY, DICT_TEXTBOOK_POLITICAL_THEORY, DICT_TEXTBOOK_SOURCE,
                 DICT_PLAN_TRAINING_MODULE, DICT_PLAN_IMPLEMENTATION_STEP
         };
         for (String type : dictTypes) {
@@ -2482,9 +2538,9 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         // 目标 + 支撑毕业要求
         int objCount = 0;
         int refCount = 0;
-        Map<String, TeachingPlanObjective> objectiveMap = new LinkedHashMap<>();
         if (ObjectUtils.isNotEmpty(parsed.objectives)) {
             Map<Long, Map<String, List<StandardGraduation>>> schemeGradCache = new HashMap<>();
+            Map<Long, Map<Long, Long>> ownersByScheme = new HashMap<>();
             for (TeachingPlanWordImporter.ParsedObjective po : parsed.objectives) {
                 if (po == null || po.objective == null || StringUtils.isBlank(po.objective.getContent())) {
                     continue;
@@ -2498,7 +2554,6 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                 prepareEntity(o);
                 teachingPlanObjectiveMapper.insert(o);
                 objCount++;
-                objectiveMap.putIfAbsent(normalizeImportKey(o.getContent()), o);
                 if (ObjectUtils.isEmpty(po.graduationNames) || o.getId() == null) {
                     continue;
                 }
@@ -2520,7 +2575,10 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                     ref.setPlanId(planId);
                     ref.setObjectiveId(o.getId());
                     ref.setSchemeId(schemeId);
-                    ref.setQuoteCourseId(quoteCourseId);
+                    Long owner = ownersByScheme.computeIfAbsent(schemeId,
+                            id -> teachingPlanModuleService.objectiveGraduationCourses(courseId, id)).get(g.getId());
+                    if (owner == null) throw new IllegalArgumentException("观测点未绑定至当前课程或培养方案: " + g.getId());
+                    ref.setQuoteCourseId(owner);
                     ref.setGraduationId(g.getId());
                     ref.setSourceGraduationId(g.getSourceId());
                     ref.setGraduationCode(g.getCode());
@@ -2743,6 +2801,10 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             for (TeachingPlanTargetDesign d : parsed.targetDesigns) {
                 d.setId(null);
                 d.setPlanId(planId);
+                if ("2".equals(d.getDesignTypeCode()) || "3".equals(d.getDesignTypeCode())
+                        || "能力目标".equals(d.getDesignTypeCode()) || "素质目标".equals(d.getDesignTypeCode())) {
+                    d.setContentIds(resolveImportedDesignContentIds(d.getContentText(), parsed.contents));
+                }
                 if (ObjectUtils.isNotEmpty(d.getKnowledgePoints())) {
                     try {
                         d.setKnowledgePointsJson(IMPORT_OBJECT_MAPPER.writeValueAsString(d.getKnowledgePoints()));
@@ -2802,7 +2864,11 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                     a.setAssessmentItem(reverseImportDict(a.getAssessmentItem(), DICT_ASSESSMENT_ITEM));
                     a.setMethod(reverseImportDict(a.getMethod(), DICT_ASSESSMENT_METHOD));
                     a.setMechanism(reverseImportDict(a.getMechanism(), DICT_ASSESSMENT_MECHANISM));
-                    a.setStandard(reverseImportDict(a.getStandard(), DICT_EVALUATION_STANDARD));
+                    String mechanism = AssessmentCriteriaCodec.mechanismLabel(
+                            AssessmentCriteriaCodec.effectiveMechanism(a), dictValueToLabelMap(DICT_ASSESSMENT_MECHANISM));
+                    if (AssessmentCriteriaCodec.isGraded(mechanism)) {
+                        a.setStandard(reverseImportDict(a.getStandard(), DICT_EVALUATION_STANDARD));
+                    }
                 }
                 if (a.getWeight() != null && (a.getWeight().compareTo(BigDecimal.ZERO) < 0
                         || a.getWeight().compareTo(BigDecimal.ONE) > 0)) {
@@ -2830,8 +2896,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                         || ObjectUtils.isEmpty(parsedObjective.assessments)) {
                     continue;
                 }
-                TeachingPlanObjective objective = objectiveMap.get(
-                        normalizeImportKey(parsedObjective.objective.getContent()));
+                TeachingPlanObjective objective = parsedObjective.objective;
                 if (objective == null || objective.getId() == null) {
                     result.getIssues().add(TeachingPlanImportIssueVo.warn(
                             "八、考核评价", parsedObjective.objective.getContent(), "objectiveId",
@@ -2897,6 +2962,71 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
             result.addCount("condition", parsed.conditions.size());
         }
+    }
+
+    private String resolveImportedDesignContentIds(String raw, List<TeachingPlanContent> contents) {
+        if (StringUtils.isBlank(raw) || ObjectUtils.isEmpty(contents)) {
+            return "[]";
+        }
+        String text = normalizeImportedContentSnapshot(raw);
+        // A whole-course marker cannot coexist with restored chapter selections.
+        if (Arrays.asList(text.split("\n")).contains("整门课程")) {
+            return "[]";
+        }
+        Map<String, Set<Long>> candidates = new HashMap<>();
+        for (TeachingPlanContent content : contents) {
+            for (String snapshot : Arrays.asList(content.getTitle(), content.getContent())) {
+                String name = normalizeImportedContentSnapshot(snapshot);
+                if (!name.isEmpty()) {
+                    candidates.computeIfAbsent(name, key -> new HashSet<>()).add(content.getId());
+                }
+            }
+        }
+        List<String> names = new ArrayList<>(candidates.keySet());
+        names.sort((left, right) -> Integer.compare(right.length(), left.length()));
+        String[] lines = text.split("\n", -1);
+        int[] offsets = new int[lines.length + 1];
+        for (int i = 0; i < lines.length; i++) {
+            offsets[i + 1] = offsets[i] + lines[i].length() + 1;
+        }
+        int[] scores = new int[offsets.length];
+        List<Set<Long>> bindings = new ArrayList<>(Collections.nCopies(offsets.length, Collections.emptySet()));
+        // Internal newlines count toward coverage so complete multiline aliases beat their fragments.
+        for (int i = lines.length - 1; i >= 0; i--) {
+            scores[i] = scores[i + 1];
+            Set<Long> ids = new LinkedHashSet<>(bindings.get(i + 1));
+            for (String name : names) {
+                int end = offsets[i] + name.length();
+                if (!text.startsWith(name, offsets[i])
+                        || (end < text.length() && text.charAt(end) != '\n')) {
+                    continue;
+                }
+                int next = Arrays.binarySearch(offsets, end + 1);
+                int score = name.length() + scores[next];
+                if (score < scores[i]) {
+                    continue;
+                }
+                Set<Long> selectedIds = new LinkedHashSet<>();
+                Set<Long> matches = candidates.get(name);
+                if (matches.size() == 1 && !matches.contains(null)) {
+                    selectedIds.addAll(matches);
+                }
+                selectedIds.addAll(bindings.get(next));
+                if (score > scores[i]) {
+                    scores[i] = score;
+                    ids = selectedIds;
+                } else {
+                    // Only associations shared by every equally covered parse are safe.
+                    ids.retainAll(selectedIds);
+                }
+            }
+            bindings.set(i, ids);
+        }
+        return IMPORT_OBJECT_MAPPER.valueToTree(bindings.get(0)).toString();
+    }
+
+    private String normalizeImportedContentSnapshot(String text) {
+        return StringUtils.defaultString(text).lines().map(String::trim).collect(Collectors.joining("\n")).trim();
     }
 
     /**
@@ -3178,6 +3308,9 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
     }
 
     private String reverseImportDict(String label, String dictType) {
+        if (DICT_EVALUATION_STANDARD.equals(dictType) && AssessmentCriteriaCodec.isJson(label)) {
+            return label;
+        }
         if (StringUtils.isBlank(label)) {
             return label;
         }
@@ -3197,6 +3330,9 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             labelToValue.putIfAbsent(value, value);
         }
         String trimmed = label.trim();
+        if (DICT_EVALUATION_STANDARD.equals(dictType)) {
+            return AssessmentCriteriaCodec.translateLegacy(label, labelToValue);
+        }
         if (labelToValue.containsKey(trimmed)) {
             return labelToValue.get(trimmed);
         }

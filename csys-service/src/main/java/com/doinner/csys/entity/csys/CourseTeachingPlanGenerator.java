@@ -20,8 +20,11 @@ import com.doinner.csys.domain.TeachingPlanSupportContent;
 import com.doinner.csys.domain.TeachingPlanSupportObjective;
 import com.doinner.csys.domain.TeachingPlanTeacher;
 import com.doinner.csys.domain.TeachingPlanTextbook;
+import com.doinner.csys.domain.vo.CourseKnowledgePointVo;
+import com.doinner.csys.domain.vo.CourseKnowledgeUnitVo;
 import com.doinner.csys.entity.csys.model.CourseTeachingPlanModel;
 import com.doinner.csys.utils.WordUtil;
+import com.doinner.csys.utils.AssessmentCriteriaCodec;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.poi.xwpf.usermodel.TableWidthType;
@@ -37,6 +40,7 @@ import java.io.InputStream;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -188,11 +192,11 @@ public class CourseTeachingPlanGenerator {
             bodyParagraph(doc, m.getLearningMethodNote());
         }
         h2(doc, "（一）知识目标和教学实现设计");
-        targetDesignTable(filterDesign(m.getTargetDesigns(), KEY_KNOWLEDGE), doc);
+        targetDesignTable(m, filterDesign(m.getTargetDesigns(), KEY_KNOWLEDGE), doc);
         h2(doc, "（二）能力目标和教学实现设计");
-        abilityQualityDesignTable(filterDesign(m.getTargetDesigns(), KEY_ABILITY), doc, "课程能力目标");
+        abilityQualityDesignTable(m, filterDesign(m.getTargetDesigns(), KEY_ABILITY), doc, "课程能力目标");
         h2(doc, "（三）素质目标和教学实现设计");
-        abilityQualityDesignTable(filterDesign(m.getTargetDesigns(), KEY_QUALITY), doc, "课程素质目标");
+        abilityQualityDesignTable(m, filterDesign(m.getTargetDesigns(), KEY_QUALITY), doc, "课程素质目标");
 
         // 七、实验/实践环节教学设计
         h1(doc, "七、实验/实践环节教学设计");
@@ -486,7 +490,11 @@ public class CourseTeachingPlanGenerator {
                 } else if (multi) {
                     h2(doc, "培养方案" + (g.getSchemeId() == null ? "" : " " + g.getSchemeId()));
                 }
-                writeObjectiveTable(g.getObjectives(), g.getObjectiveRefMap(), doc);
+                XWPFTable table = writeObjectiveTable(g.getObjectives(), g.getObjectiveRefMap(), doc);
+                if (g.getSchemeId() != null) {
+                    table.getCTTbl().getTblPr().addNewTblCaption()
+                            .setVal(TeachingPlanWordImporter.SCHEME_PREFIX + g.getSchemeId());
+                }
             }
             return;
         }
@@ -498,7 +506,7 @@ public class CourseTeachingPlanGenerator {
      * 写一张「目标类型 | 目标内容 | 支撑毕业要求」表。
      * 按 知识/能力/素质 分组，相同类型连续行合并“目标类型”列。
      */
-    private void writeObjectiveTable(List<TeachingPlanObjective> objs,
+    private XWPFTable writeObjectiveTable(List<TeachingPlanObjective> objs,
                                      Map<Long, List<TeachingPlanObjectiveRef>> refMap,
                                      XWPFDocument doc) {
         int cols = 3;
@@ -524,6 +532,7 @@ public class CourseTeachingPlanGenerator {
             }
             for (TeachingPlanObjective o : g) {
                 setCell(t, r, 1, o.getContent(), false);
+                markObjective(t.getRow(r).getCell(1), o.getId(), false);
                 setCell(t, r, 2, joinRefs(refMap, o.getId()), false);
                 r++;
             }
@@ -537,6 +546,19 @@ public class CourseTeachingPlanGenerator {
             setCell(t, 1, 1, "", false);
             setCell(t, 1, 2, "", false);
         }
+        return t;
+    }
+
+    // 文档内关联键只用于匹配两张表，导入时不作为数据库主键。
+    private void markObjective(XWPFTableCell cell, Long id, boolean assessment) {
+        if (id == null) return;
+        var paragraph = cell.getParagraphs().get(0).getCTP();
+        var start = paragraph.addNewBookmarkStart();
+        var bookmarkId = java.math.BigInteger.valueOf(id).shiftLeft(1)
+                .add(java.math.BigInteger.valueOf(assessment ? 1 : 0));
+        start.setId(bookmarkId);
+        start.setName((assessment ? "CsysRef_" : "CsysGoal_") + id);
+        paragraph.addNewBookmarkEnd().setId(bookmarkId);
     }
 
     /** 教学内容与时间安排表：专题 | 内容 | 学时安排 */
@@ -563,235 +585,195 @@ public class CourseTeachingPlanGenerator {
     }
 
     /**
-     * 知识目标达成设计表（type1 六(一)）：9 列
-     * 序号 | 知识单元 | 知识点 | 支撑的课程知识目标 | 教学内容 | 教学环节 | 教法 | 学法 | 学时
-     * <p>
-     * 一条达成设计可绑定多个知识点（可跨知识单元）：按知识点展开多行。
-     * - 序号 / 支撑目标 / 教学内容 / 教学环节 / 教法 / 学法 / 学时：同一条设计纵向合并
-     * - 知识单元：同一条设计内连续相同单元纵向合并（不同单元各自成块）
-     * - 知识点：每行一点，不合并
+     * 与前端知识表一致：按源知识树顺序展开，并按源知识单元分组合并。
      */
-    private void targetDesignTable(List<TeachingPlanTargetDesign> designs, XWPFDocument doc) {
-        int cols = 9;
-        List<KnowledgeDesignRow> flat = flattenKnowledgeDesignRows(designs);
+    private void targetDesignTable(CourseTeachingPlanModel model, List<TeachingPlanTargetDesign> designs,
+                                   XWPFDocument doc) {
+        int cols = 8;
+        List<KnowledgeDesignRow> flat = flattenKnowledgeDesignRows(model.getKnowledgeUnits(), designs);
         int rows = 1 + Math.max(flat.size(), 1);
         XWPFTable t = createTable(doc, rows, cols);
-        setCell(t, 0, 0, "序号", true);
-        setCell(t, 0, 1, "知识单元", true);
-        setCell(t, 0, 2, "知识点", true);
-        setCell(t, 0, 3, "支撑的课程知识目标", true);
-        setCell(t, 0, 4, "教学内容", true);
-        setCell(t, 0, 5, "教学环节", true);
-        setCell(t, 0, 6, "教法", true);
-        setCell(t, 0, 7, "学法", true);
-        setCell(t, 0, 8, "学时", true);
-        if (flat.isEmpty()) {
-            for (int c = 0; c < cols; c++) {
-                setCell(t, 1, c, "", false);
-            }
-            return;
-        }
+        setCell(t, 0, 0, "知识单元", true);
+        setCell(t, 0, 1, "知识点", true);
+        setCell(t, 0, 2, "支撑的课程知识目标", true);
+        setCell(t, 0, 3, "教学内容", true);
+        setCell(t, 0, 4, "教学环节", true);
+        setCell(t, 0, 5, "教法", true);
+        setCell(t, 0, 6, "学法", true);
+        setCell(t, 0, 7, "学时", true);
         for (int i = 0; i < flat.size(); i++) {
             KnowledgeDesignRow row = flat.get(i);
+            TeachingPlanTargetDesign d = row.design;
             int r = i + 1;
-            // 同一条设计纵向合并：序号/支撑目标/教学内容/教学环节/教法/学法/学时 仅段首写值，其余留空后合并
-            if (row.firstOfDesign) {
-                setCell(t, r, 0, String.valueOf(row.designNo), false);
-                setCell(t, r, 3, row.objectiveText, false);
-                setCell(t, r, 4, row.contentText, false);
-                setCell(t, r, 5, row.teachingLink, false);
-                setCell(t, r, 6, row.teachingMethod, false);
-                setCell(t, r, 7, row.learningMethod, false);
-                setCell(t, r, 8, row.hours, false);
-            } else {
-                setCell(t, r, 0, "", false);
-                setCell(t, r, 3, "", false);
-                setCell(t, r, 4, "", false);
-                setCell(t, r, 5, "", false);
-                setCell(t, r, 6, "", false);
-                setCell(t, r, 7, "", false);
-                setCell(t, r, 8, "", false);
-            }
-            // 知识单元：连续相同单元段首写值（跨设计合并），其余留空后合并
-            setCell(t, r, 1, row.firstOfUnit ? row.unitName : "", false);
-            // 知识点：每行一点，不合并
-            setCell(t, r, 2, row.pointName, false);
+            boolean firstOfUnit = i == 0 || !sameKnowledgeUnit(flat.get(i - 1), row);
+            setCell(t, r, 0, firstOfUnit ? designCell(row.point.getKnowledgeUnitName()) : "", false);
+            setCell(t, r, 1, designCell(row.point.getKnowledgePointName()), false);
+            setCell(t, r, 2, designCell(designObjectiveText(model, d)), false);
+            setCell(t, r, 3, designCell(d == null ? null : d.getContentText()), false);
+            setCell(t, r, 4, designCell(d == null ? null : d.getTeachingLink()), false);
+            setCell(t, r, 5, designCell(d == null ? null : d.getTeachingMethod()), false);
+            setCell(t, r, 6, designCell(d == null ? null : d.getLearningMethod()), false);
+            setCell(t, r, 7, "", false);
         }
-        // 序号/支撑目标/教学内容/教学环节/教法/学法/学时：同一条设计的多行纵向合并
-        mergeDesignColumns(t, flat);
-        // 知识单元：连续相同单元纵向合并（跨设计，相邻同名单元合并成一格）
         mergeKnowledgeUnitColumn(t, flat);
     }
 
-    /**
-     * 将知识目标达成设计展开为「每知识点一行」。
-     * 无 knowledgePoints 时回退单点兼容字段，仍至少 1 行。
-     */
-    private List<KnowledgeDesignRow> flattenKnowledgeDesignRows(List<TeachingPlanTargetDesign> designs) {
+    private List<KnowledgeDesignRow> flattenKnowledgeDesignRows(List<CourseKnowledgeUnitVo> units,
+                                                                List<TeachingPlanTargetDesign> designs) {
+        Map<List<String>, TeachingPlanTargetDesign.KnowledgePointItem> metadata = new LinkedHashMap<>();
+        Map<TeachingPlanTargetDesign.KnowledgePointItem, List<String>> unitKeys = new HashMap<>();
+        for (int u = 0; u < size(units); u++) {
+            CourseKnowledgeUnitVo unit = units.get(u);
+            if (unit == null) continue;
+            List<CourseKnowledgePointVo> points = unit.getKnowledgePoints();
+            for (int p = 0; p < size(points); p++) {
+                CourseKnowledgePointVo point = points.get(p);
+                if (point == null) continue;
+                TeachingPlanTargetDesign.KnowledgePointItem item = new TeachingPlanTargetDesign.KnowledgePointItem();
+                item.setKnowledgeUnitId(unit.getId());
+                item.setKnowledgeUnitName(StringUtils.defaultIfEmpty(unit.getName(), "知识单元" + (u + 1)));
+                item.setKnowledgePointId(point.getId());
+                item.setKnowledgePointName(StringUtils.defaultIfEmpty(point.getName(), "知识点" + (p + 1)));
+                unitKeys.put(item, Arrays.asList(Objects.toString(unit.getId(), "unit-index-" + u),
+                        StringUtils.trimToEmpty(item.getKnowledgeUnitName())));
+                metadata.put(Arrays.asList(Objects.toString(unit.getId(), String.valueOf(u)),
+                        Objects.toString(point.getId(), String.valueOf(p))), item);
+            }
+        }
         List<KnowledgeDesignRow> flat = new ArrayList<>();
-        if (ObjectUtils.isEmpty(designs)) {
-            return flat;
-        }
-        int designIndex = 0;
-        for (TeachingPlanTargetDesign d : designs) {
-            if (d == null) {
-                continue;
-            }
-            designIndex++;
-            List<TeachingPlanTargetDesign.KnowledgePointItem> points = resolveKnowledgePointItems(d);
-            String objectiveText = firstNonBlank(d.getObjectiveText(), d.getContentText());
-            String contentText = str(d.getContentText());
-            String teachingLink = str(d.getTeachingLink());
-            String teachingMethod = str(d.getTeachingMethod());
-            String learningMethod = str(d.getLearningMethod());
-            String hours = formatHours(d.getHours());
-            for (int p = 0; p < points.size(); p++) {
-                TeachingPlanTargetDesign.KnowledgePointItem item = points.get(p);
-                KnowledgeDesignRow row = new KnowledgeDesignRow();
-                row.designIndex = designIndex;
-                row.unitName = item == null ? "" : str(item.getKnowledgeUnitName());
-                row.pointName = item == null ? "" : str(item.getKnowledgePointName());
-                row.objectiveText = objectiveText;
-                row.contentText = contentText;
-                row.teachingLink = teachingLink;
-                row.teachingMethod = teachingMethod;
-                row.learningMethod = learningMethod;
-                row.hours = hours;
-                row.firstOfDesign = (p == 0);
-                flat.add(row);
+        List<TeachingPlanTargetDesign.KnowledgePointItem> currentPoints = new ArrayList<>(metadata.values());
+        Set<Long> seenDesigns = new LinkedHashSet<>();
+        Map<TeachingPlanTargetDesign.KnowledgePointItem, List<KnowledgeDesignRow>> configured = new LinkedHashMap<>();
+        for (int i = 0; i < size(designs); i++) {
+            TeachingPlanTargetDesign design = designs.get(i);
+            if (design == null || (design.getId() != null && !seenDesigns.add(design.getId()))) continue;
+            for (TeachingPlanTargetDesign.KnowledgePointItem point : resolveKnowledgePointItems(design)) {
+                TeachingPlanTargetDesign.KnowledgePointItem matched = findCurrentPoint(currentPoints, point);
+                if (matched == null) continue;
+                point.setKnowledgeUnitName(StringUtils.defaultIfBlank(point.getKnowledgeUnitName(), matched.getKnowledgeUnitName()));
+                point.setKnowledgePointName(StringUtils.defaultIfBlank(point.getKnowledgePointName(), matched.getKnowledgePointName()));
+                configured.computeIfAbsent(matched, key -> new ArrayList<>())
+                        .add(new KnowledgeDesignRow(point, design, unitKeys.get(matched)));
             }
         }
-        // 先按知识单元名排序（相同单元相邻），同单元内保持设计相对顺序、知识点存储顺序
-        flat.sort((a, b) -> {
-            int c = StringUtils.defaultString(a.unitName).compareTo(StringUtils.defaultString(b.unitName));
-            if (c != 0) {
-                return c;
-            }
-            int d = Integer.compare(a.designIndex, b.designIndex);
-            if (d != 0) {
-                return d;
-            }
-            return StringUtils.defaultString(a.pointName).compareTo(StringUtils.defaultString(b.pointName));
-        });
-        // 排序后重新编号序号(1,2,3...)：按设计首次出现顺序赋值，保证序号按单元排序后连续递增
-        Map<Integer, Integer> designNoMap = new HashMap<>();
-        int seq = 0;
-        for (KnowledgeDesignRow row : flat) {
-            if (!designNoMap.containsKey(row.designIndex)) {
-                designNoMap.put(row.designIndex, ++seq);
-            }
-        }
-        // 段首标记（排序后重算）：firstOfDesign=连续同设计首行；firstOfUnit=连续同名单元首行(跨设计)
-        for (int i = 0; i < flat.size(); i++) {
-            KnowledgeDesignRow row = flat.get(i);
-            row.designNo = designNoMap.get(row.designIndex);
-            KnowledgeDesignRow prev = i > 0 ? flat.get(i - 1) : null;
-            row.firstOfDesign = (prev == null || prev.designIndex != row.designIndex);
-            row.firstOfUnit = (prev == null
-                    || !StringUtils.equals(StringUtils.defaultString(prev.unitName),
-                            StringUtils.defaultString(row.unitName)));
+        for (TeachingPlanTargetDesign.KnowledgePointItem point : currentPoints) {
+            List<KnowledgeDesignRow> configuredRows = configured.get(point);
+            if (configuredRows == null) flat.add(new KnowledgeDesignRow(point, null, unitKeys.get(point)));
+            else flat.addAll(configuredRows);
         }
         return flat;
     }
 
-    /**
-     * 解析一条设计下的知识点列表；无多点 JSON 时用单点兼容列。
-     */
     private List<TeachingPlanTargetDesign.KnowledgePointItem> resolveKnowledgePointItems(
             TeachingPlanTargetDesign d) {
-        if (d != null && ObjectUtils.isNotEmpty(d.getKnowledgePoints())) {
-            return d.getKnowledgePoints();
+        List<TeachingPlanTargetDesign.KnowledgePointItem> source = d.getKnowledgePoints();
+        if (ObjectUtils.isEmpty(source)) {
+            source = Arrays.asList(new TeachingPlanTargetDesign.KnowledgePointItem());
         }
-        List<TeachingPlanTargetDesign.KnowledgePointItem> one = new ArrayList<>();
-        TeachingPlanTargetDesign.KnowledgePointItem item = new TeachingPlanTargetDesign.KnowledgePointItem();
-        if (d != null) {
-            item.setKnowledgeUnitId(d.getKnowledgeUnitId());
-            item.setKnowledgeUnitName(d.getKnowledgeUnitName());
-            item.setKnowledgePointId(d.getKnowledgePointId());
-            item.setKnowledgePointName(d.getKnowledgePointName());
+        Map<List<String>, TeachingPlanTargetDesign.KnowledgePointItem> unique = new LinkedHashMap<>();
+        for (TeachingPlanTargetDesign.KnowledgePointItem point : source) {
+            if (point == null) continue;
+            TeachingPlanTargetDesign.KnowledgePointItem item = new TeachingPlanTargetDesign.KnowledgePointItem();
+            item.setKnowledgeUnitId(point.getKnowledgeUnitId() == null ? d.getKnowledgeUnitId() : point.getKnowledgeUnitId());
+            item.setKnowledgeUnitName(StringUtils.defaultIfEmpty(point.getKnowledgeUnitName(), str(d.getKnowledgeUnitName())));
+            item.setKnowledgePointId(point.getKnowledgePointId() == null ? d.getKnowledgePointId() : point.getKnowledgePointId());
+            item.setKnowledgePointName(StringUtils.defaultIfEmpty(point.getKnowledgePointName(), str(d.getKnowledgePointName())));
+            if (item.getKnowledgePointId() == null && StringUtils.isEmpty(item.getKnowledgePointName())) continue;
+            unique.put(Arrays.asList(Objects.toString(item.getKnowledgeUnitId(), item.getKnowledgeUnitName()),
+                    Objects.toString(item.getKnowledgePointId(), item.getKnowledgePointName())), item);
         }
-        one.add(item);
-        return one;
+        return new ArrayList<>(unique.values());
     }
 
-    /** 序号/支撑目标/教学内容/教学环节/教法/学法/学时：同一条设计的多行纵向合并 */
-    private void mergeDesignColumns(XWPFTable t, List<KnowledgeDesignRow> flat) {
-        int[] cols = new int[]{0, 3, 4, 5, 6, 7, 8};
-        int i = 0;
-        while (i < flat.size()) {
-            int start = i;
-            int designIdx = flat.get(i).designIndex;
-            i++;
-            while (i < flat.size() && flat.get(i).designIndex == designIdx) {
-                i++;
+    private TeachingPlanTargetDesign.KnowledgePointItem findCurrentPoint(
+            List<TeachingPlanTargetDesign.KnowledgePointItem> points, TeachingPlanTargetDesign.KnowledgePointItem snapshot) {
+        if (snapshot.getKnowledgePointId() != null) {
+            List<TeachingPlanTargetDesign.KnowledgePointItem> byId = points.stream()
+                    .filter(point -> Objects.equals(point.getKnowledgePointId(), snapshot.getKnowledgePointId()))
+                    .collect(Collectors.toList());
+            for (TeachingPlanTargetDesign.KnowledgePointItem point : byId) {
+                if (Objects.equals(point.getKnowledgeUnitId(), snapshot.getKnowledgeUnitId())) return point;
             }
-            int end = i - 1;
-            if (end > start) {
-                for (int c : cols) {
-                    WordUtil.mergeCellsVertical(t, c, start + 1, end + 1);
-                }
-            }
+            if (byId.size() == 1) return byId.get(0);
         }
+        // 知识体系重建会更换 ID，只在完整名称路径唯一时覆盖占位。
+        List<TeachingPlanTargetDesign.KnowledgePointItem> byName = points.stream()
+                .filter(point -> Objects.equals(point.getKnowledgeUnitName(), snapshot.getKnowledgeUnitName())
+                        && Objects.equals(point.getKnowledgePointName(), snapshot.getKnowledgePointName()))
+                .collect(Collectors.toList());
+        return byName.size() == 1 ? byName.get(0) : null;
     }
 
-    /** 连续相同知识单元纵向合并（仅知识单元列；跨设计合并相邻同名单元） */
+    private boolean sameKnowledgeUnit(KnowledgeDesignRow left, KnowledgeDesignRow right) {
+        return Objects.equals(left.unitKey, right.unitKey);
+    }
+
     private void mergeKnowledgeUnitColumn(XWPFTable t, List<KnowledgeDesignRow> flat) {
+        Map<List<String>, BigDecimal> unitHours = new LinkedHashMap<>();
+        for (KnowledgeDesignRow row : flat) {
+            if (row.design != null && row.design.getHours() != null) {
+                unitHours.putIfAbsent(row.unitKey, row.design.getHours());
+            }
+        }
         int i = 0;
         while (i < flat.size()) {
             int start = i;
-            String unitName = StringUtils.defaultString(flat.get(i).unitName);
             i++;
-            while (i < flat.size()
-                    && StringUtils.equals(unitName, StringUtils.defaultString(flat.get(i).unitName))) {
-                i++;
-            }
-            int end = i - 1;
-            if (end > start) {
-                WordUtil.mergeCellsVertical(t, 1, start + 1, end + 1);
+            while (i < flat.size() && sameKnowledgeUnit(flat.get(start), flat.get(i))) i++;
+            setCell(t, start + 1, 7, designCell(formatHours(unitHours.get(flat.get(start).unitKey))), false);
+            if (i - 1 > start) {
+                WordUtil.mergeCellsVertical(t, 0, start + 1, i);
+                WordUtil.mergeCellsVertical(t, 7, start + 1, i);
             }
         }
     }
 
-    /** 知识目标表展开行（每知识点一行） */
     private static class KnowledgeDesignRow {
-        int designIndex;
-        /** 按知识单元排序后重新编号的序号(1,2,3...)，保证序号连续递增 */
-        int designNo;
-        String unitName;
-        String pointName;
-        String objectiveText;
-        String contentText;
-        String teachingLink;
-        String teachingMethod;
-        String learningMethod;
-        String hours;
-        boolean firstOfDesign;
-        boolean firstOfUnit;
+        final TeachingPlanTargetDesign.KnowledgePointItem point;
+        final TeachingPlanTargetDesign design;
+        final List<String> unitKey;
+
+        KnowledgeDesignRow(TeachingPlanTargetDesign.KnowledgePointItem point, TeachingPlanTargetDesign design,
+                           List<String> unitKey) {
+            this.point = point;
+            this.design = design;
+            this.unitKey = unitKey;
+        }
     }
 
-    /**
-     * 能力/素质目标达成设计表（type1 六(二)(三)）：5 列
-     * 序号 | 课程能力(素质)目标 | 观测点 | 教学内容 | 教学设计
-     */
-    private void abilityQualityDesignTable(List<TeachingPlanTargetDesign> designs, XWPFDocument doc, String targetColName) {
-        int cols = 5;
+    private String designObjectiveText(CourseTeachingPlanModel model, TeachingPlanTargetDesign design) {
+        if (design == null) return "";
+        if (StringUtils.isNotEmpty(design.getObjectiveText())) return design.getObjectiveText();
+        if (design.getObjectiveId() != null) {
+            for (TeachingPlanObjective objective : flattenObjectives(model)) {
+                if (objective != null && Objects.equals(objective.getId(), design.getObjectiveId())) return objective.getContent();
+            }
+        }
+        return "";
+    }
+
+    private String designCell(String value) {
+        return StringUtils.defaultIfEmpty(StringUtils.trimToEmpty(value), "-");
+    }
+
+    /** 能力/素质表与前端一致：目标 | 观测点 | 教学内容 | 教学设计。 */
+    private void abilityQualityDesignTable(CourseTeachingPlanModel model, List<TeachingPlanTargetDesign> designs,
+                                           XWPFDocument doc, String targetColName) {
+        int cols = 4;
         int rows = 1 + Math.max(size(designs), 1);
         XWPFTable t = createTable(doc, rows, cols);
-        setCell(t, 0, 0, "序号", true);
-        setCell(t, 0, 1, targetColName, true);
-        setCell(t, 0, 2, "观测点", true);
-        setCell(t, 0, 3, "教学内容", true);
-        setCell(t, 0, 4, "教学设计", true);
+        setCell(t, 0, 0, targetColName, true);
+        setCell(t, 0, 1, "观测点", true);
+        setCell(t, 0, 2, "教学内容", true);
+        setCell(t, 0, 3, "教学设计", true);
         if (ObjectUtils.isNotEmpty(designs)) {
             for (int i = 0; i < designs.size(); i++) {
                 TeachingPlanTargetDesign d = designs.get(i);
                 int r = i + 1;
-                setCell(t, r, 0, String.valueOf(i + 1), false);
-                // 课程能力/素质目标列：优先 objectiveText
-                setCell(t, r, 1, firstNonBlank(d.getObjectiveText(), d.getContentText()), false);
-                setCell(t, r, 2, d.getObservationPoint(), false);
-                setCell(t, r, 3, d.getContentText(), false);
-                setCell(t, r, 4, d.getTeachingDesign(), false);
+                setCell(t, r, 0, designCell(designObjectiveText(model, d)), false);
+                setCell(t, r, 1, designCell(d.getObservationPoint()), false);
+                setCell(t, r, 2, designCell(d.getContentText()), false);
+                setCell(t, r, 3, designCell(d.getTeachingDesign()), false);
             }
         } else {
             for (int c = 0; c < cols; c++) {
@@ -1099,9 +1081,12 @@ public class CourseTeachingPlanGenerator {
             for (TeachingPlanAssessment assessment : rows) {
                 setCell(t, r, 0, assessment.getAssessmentItem(), false);
                 setCell(t, r, 1, assessment.getMethod(), false);
-                setCell(t, r, 2, firstNonBlank(assessment.getMechanism(), assessment.getScoreSystem()), false);
+                String mechanism = AssessmentCriteriaCodec.mechanismLabel(
+                        AssessmentCriteriaCodec.effectiveMechanism(assessment), Collections.emptyMap());
+                setCell(t, r, 2, mechanism, false);
                 setCell(t, r, 3, formatHours(assessment.getWeight()), false);
-                setCell(t, r, 4, assessment.getStandard(), false);
+                setCell(t, r, 4, AssessmentCriteriaCodec.isGraded(mechanism)
+                        ? AssessmentCriteriaCodec.toWord(assessment.getStandard()) : assessment.getStandard(), false);
                 r++;
             }
         }
@@ -1145,10 +1130,12 @@ public class CourseTeachingPlanGenerator {
         setCell(t, r, 0, categoryName, true);
         setCell(t, r, 1, a.getAssessmentItem(), false);
         setCell(t, r, 2, a.getMethod(), false);
-        // 评定机制：优先 mechanism，其次 scoreSystem（百分制/五级制等）
-        setCell(t, r, 3, firstNonBlank(a.getMechanism(), a.getScoreSystem()), false);
+        String mechanism = AssessmentCriteriaCodec.mechanismLabel(
+                AssessmentCriteriaCodec.effectiveMechanism(a), Collections.emptyMap());
+        setCell(t, r, 3, mechanism, false);
         setCell(t, r, 4, formatHours(a.getWeight()), false);
-        setCell(t, r, 5, a.getStandard(), false);
+        setCell(t, r, 5, AssessmentCriteriaCodec.isGraded(mechanism)
+                ? AssessmentCriteriaCodec.toWord(a.getStandard()) : a.getStandard(), false);
     }
 
     /**
@@ -1244,6 +1231,7 @@ public class CourseTeachingPlanGenerator {
                 int r = i + 2;
                 col = 0;
                 setCell(t, r, col++, objective.getContent(), false);
+                markObjective(t.getRow(r).getCell(0), objective.getId(), true);
                 List<TeachingPlanObjectiveAssessment> relations = relationMap.get(objective.getId());
                 for (int assessmentIndex = 0; assessmentIndex < formative.size(); assessmentIndex++) {
                     TeachingPlanAssessment assessment = formative.get(assessmentIndex);
@@ -1363,12 +1351,13 @@ public class CourseTeachingPlanGenerator {
         return number;
     }
 
-    /** 教材表：教材性质 | 教材名称 | 第一作者 | 版次 | 出版（颁发）单位 | 出版（颁发）时间 | ISBN号（统一书号） | 出版方式 */
+    /** 教材表沿用原八列，末尾追加三个可选教材属性。 */
     private void textbookTable(List<TeachingPlanTextbook> books, XWPFDocument doc) {
-        int cols = 8;
+        int cols = 11;
         int rows = 1 + Math.max(size(books), 1);
         XWPFTable t = createTable(doc, rows, cols);
-        String[] headers = {"教材性质", "教材名称", "第一作者", "版次", "出版（颁发）单位", "出版（颁发）时间", "ISBN号（统一书号）", "出版方式"};
+        String[] headers = {"教材性质", "教材名称", "第一作者", "版次", "出版（颁发）单位", "出版（颁发）时间",
+                "ISBN号（统一书号）", "出版方式", "教材密级", "是否为政治理论教材", "教材来源"};
         for (int c = 0; c < cols; c++) {
             setCell(t, 0, c, headers[c], true);
         }
@@ -1384,6 +1373,9 @@ public class CourseTeachingPlanGenerator {
                 setCell(t, r, 5, b.getPublishTime(), false);
                 setCell(t, r, 6, b.getIsbn(), false);
                 setCell(t, r, 7, b.getPublishMethod(), false);
+                setCell(t, r, 8, b.getSecurityClassification(), false);
+                setCell(t, r, 9, b.getPoliticalTheoryTextbook(), false);
+                setCell(t, r, 10, b.getTextbookSource(), false);
             }
         } else {
             for (int c = 0; c < cols; c++) {

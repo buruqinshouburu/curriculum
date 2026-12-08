@@ -16,6 +16,7 @@ import com.doinner.csys.domain.TeachingPlanPracticeItemDetail;
 import com.doinner.csys.domain.TeachingPlanProcessStep;
 import com.doinner.csys.domain.TeachingPlanRef;
 import com.doinner.csys.domain.TeachingPlanTargetDesign;
+import com.doinner.csys.domain.vo.TeachingPlanKnowledgeBatchSaveVo;
 import com.doinner.csys.domain.TeachingPlanTaskBackground;
 import com.doinner.csys.domain.TeachingPlanTaskBackgroundRef;
 import com.doinner.csys.domain.TeachingPlanTextbook;
@@ -50,6 +51,8 @@ import com.doinner.csys.domain.vo.TeachingPlanContentPurposeSaveVo;
 import com.doinner.csys.domain.vo.TeachingPlanQueryVo;
 import com.doinner.csys.domain.vo.TeachingPlanSaveVo;
 import com.doinner.csys.domain.vo.CourseQuoteMajorVo;
+import com.doinner.csys.domain.vo.CoursePermissionVo;
+import com.doinner.csys.permission.CoursePermissionService;
 import com.doinner.csys.entity.csys.po.CourseKnowledgeUnit;
 import com.doinner.csys.service.TeachingPlanModuleService;
 import com.doinner.csys.service.TeachingPlanService;
@@ -61,6 +64,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 import javax.annotation.Resource;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 课程教学计划 Controller。
@@ -78,6 +83,9 @@ public class TeachingPlanController {
     @Resource
     private TeachingPlanModuleService teachingPlanModuleService;
 
+    @Resource
+    private CoursePermissionService coursePermissions;
+
     /**
      * 课程教学计划管理列表(分页)。
      * 以总库课程为主表，left join 教学计划表，支持课程名称/编号模糊，
@@ -87,7 +95,11 @@ public class TeachingPlanController {
     @GetMapping("/list")
     public DataTable<TeachingPlanListVo> list(TeachingPlanQueryVo query) {
         PageUtils.startPage();
-        return DataTable.success(teachingPlanService.selectTeachingPlanPage(query));
+        List<TeachingPlanListVo> rows = teachingPlanService.selectTeachingPlanPage(query);
+        Map<Long, CoursePermissionVo> permissions = coursePermissions.getListPermissions(
+                rows.stream().map(TeachingPlanListVo::getCourseId).collect(Collectors.toList()));
+        rows.forEach(row -> row.setPermissions(permissions.get(row.getCourseId())));
+        return DataTable.success(rows);
     }
 
     /**
@@ -331,11 +343,11 @@ public class TeachingPlanController {
 
     /**
      * 候选毕业要求：源课在 schemeId 下被调用课（t_csys_training_scheme_ref_course）绑定的毕业要求；
-     * 被调用课均无绑定时回退源课自身 t_csys_course_ref_graduation。
+     * 非公共基础课程仅返回指定方案的调用课绑定；无绑定时返回空。
      * courseId 为总库源课程 id；schemeId 为培养方案 tab（可选）。
      * 公共基础课程：始终只返回源课公共毕业要求，忽略 schemeId。
      */
-    @ApiOperation("候选毕业要求（被调用课绑定，空则回退源课；公共基础仅源课）")
+    @ApiOperation("课程目标候选毕业要求（非公共基础课按方案，公共基础课按源课）")
     @GetMapping("/courseGraduation/{courseId}")
     public DataSet<List<StandardGraduation>> courseGraduation(@PathVariable("courseId") Long courseId,
                                                               @RequestParam(value = "schemeId", required = false) Long schemeId) {
@@ -653,6 +665,12 @@ public class TeachingPlanController {
     public Message updateTargetDesign(@RequestBody TeachingPlanTargetDesign design) {
         teachingPlanModuleService.updateTargetDesign(design);
         return Message.success();
+    }
+
+    @ApiOperation("批量保存知识目标达成设计")
+    @PostMapping("/targetDesign/batchSave")
+    public DataSet<List<Long>> saveKnowledgeDesignsBatch(@RequestBody TeachingPlanKnowledgeBatchSaveVo request) {
+        return DataSet.success(teachingPlanModuleService.saveKnowledgeDesignsBatch(request.getPlanId(), request.getRows()));
     }
 
     @ApiOperation("删除目标达成设计")

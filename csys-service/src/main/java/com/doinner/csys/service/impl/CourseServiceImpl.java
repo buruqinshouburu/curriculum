@@ -9,6 +9,7 @@ import com.doinner.csys.domain.CourseSchedule;
 import com.doinner.csys.domain.CourseInvokeDeleteLog;
 import com.doinner.csys.domain.CourseRefGraduation;
 import com.doinner.csys.domain.StandardGraduation;
+import com.doinner.csys.domain.StandardMajor;
 import com.doinner.csys.domain.TrainingSchemeCourseSchedule;
 import com.doinner.csys.domain.TrainingSchemeRefCourse;
 import com.doinner.csys.domain.vo.*;
@@ -19,6 +20,7 @@ import com.doinner.csys.io.service.ExportService;
 import com.doinner.csys.service.CourseService;
 import com.doinner.csys.service.TrainingService;
 import com.doinner.csys.utils.UserUtils;
+import com.doinner.csys.utils.CourseInvocationScope;
 import com.doinner.csys.permission.CoursePermission;
 import com.doinner.csys.permission.CoursePermissionService;
 import com.doinner.kg.domain.Dictionary;
@@ -69,6 +71,9 @@ public class CourseServiceImpl implements CourseService {
     private StandardGraduationMapper standardGraduationMapper;
 
     @Resource
+    private StandardMajorMapper standardMajorMapper;
+
+    @Resource
     private CourseInvokeDeleteLogMapper courseInvokeDeleteLogMapper;
 
     @Resource
@@ -76,7 +81,7 @@ public class CourseServiceImpl implements CourseService {
 
     @Override
     @Transactional
-    @CoursePermission(value = "#p0", sourceCoursesOnly = true)
+    @CoursePermission(value = "#p0", sourceCoursesOnly = true, sourceDelete = true)
     public void removeStorageCourse(List<Long> ids) {
         List<Course> courses = courseMapper.selectCoursesByIds(ids);
         for (Course course : courses) {
@@ -84,7 +89,7 @@ public class CourseServiceImpl implements CourseService {
             //检查课程是否被调用
             List<Course> courseList=courseMapper.selectCourseBySourceId(course.getId());
             if(ObjectUtils.isNotEmpty(courseList)){
-                throw new RuntimeException("课程已被调用，不能删除！");
+                throw new RuntimeException(invokedCourseDeletionMessage(course, courseList));
             }
         }
         //删除关联知识单元知识点
@@ -97,6 +102,25 @@ public class CourseServiceImpl implements CourseService {
             courseknowledgeUnitMapper.deleteByIds(orphanIds);
         }
         courseMapper.deleteCourseByIds(ids);
+    }
+
+    private String invokedCourseDeletionMessage(Course course, List<Course> invokedCourses) {
+        List<Long> invokedIds = invokedCourses.stream().map(Course::getId).collect(Collectors.toList());
+        List<Long> schemeIds = trainingSchemeRefCourseMapper.selectByCourseIds(invokedIds).stream()
+                .map(TrainingSchemeRefCourse::getSchemeId).filter(Objects::nonNull).distinct().sorted()
+                .collect(Collectors.toList());
+        Map<Long, TrainingSchemeVo> schemes = schemeIds.isEmpty() ? Collections.emptyMap()
+                : trainingSchemeMapper.selectTrainingSchemeByIds(schemeIds).stream()
+                .collect(Collectors.toMap(TrainingSchemeVo::getId, scheme -> scheme));
+        String references = schemeIds.isEmpty() ? "未关联培养方案" : "引用培养方案：" + schemeIds.stream()
+                .map(id -> {
+                    TrainingSchemeVo scheme = schemes.get(id);
+                    String name = scheme == null ? null : StringUtils.defaultIfBlank(scheme.getProgramName(), scheme.getName());
+                    return StringUtils.defaultIfBlank(name, "名称不可用") + "（ID：" + id + "）";
+                }).collect(Collectors.joining("、"));
+        return "课程“" + course.getName() + "”（ID：" + course.getId() + "）已被调用，不能删除。"
+                + references + "；调用课程ID：" + invokedIds.stream().map(String::valueOf).collect(Collectors.joining("、"))
+                + "。请先移除调用课程后重试。";
     }
 
     @Override
@@ -191,28 +215,27 @@ public class CourseServiceImpl implements CourseService {
     @Transactional
     public Message courseInvoke(CourseTemplateVo courseTemplateVo) {
         coursePermissions.lockKnowledgeSources(courseTemplateVo.getIds());
+        TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(courseTemplateVo.getTrainingSchemeId());
+        List<Course> sources = courseMapper.selectCoursesByIds(courseTemplateVo.getIds());
         //查询该培养方案是否已经调用该课程
         List<TrainingSchemeRefCourse> trainingSchemeRefCourses = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseByTrainingSchemeVoId(courseTemplateVo.getTrainingSchemeId());
         List<Long> hasInvokeCourseIds = trainingSchemeRefCourses.stream().map(t -> t.getCourseId()).collect(Collectors.toList());
         List<Long> quoteCourseIds=courseTemplateVo.getIds();
         if(ObjectUtils.isNotEmpty(hasInvokeCourseIds)){
             List<Course> hasInvokeCourses = courseMapper.selectCoursesByIds(hasInvokeCourseIds);
-            String targetCourseModule = courseTemplateVo.getCourseModule();
-            String targetCourseModuleChildren = courseTemplateVo.getCourseModuleChildren();
-            Long targetSubMajorId = courseTemplateVo.getSubMajorId();
-            //过滤已经调用过的课程：课程模块为专业课程时同一专业方向(subMajor)下同一门课只能调用一次，
+            //专业课程及军士任职基础/任职岗位按专业方向去重，
             //否则同一课程模块(及子模块)下同一门课只能调用一次
-            quoteCourseIds = quoteCourseIds.stream()
-                    .filter(courseId -> !isCourseAlreadyInvoked(courseId, hasInvokeCourses, targetCourseModule, targetCourseModuleChildren, targetSubMajorId))
-                    .collect(Collectors.toList());
+            quoteCourseIds = sources.stream()
+                    .filter(source -> !isCourseAlreadyInvoked(source.getId(), hasInvokeCourses,
+                            invocationTarget(courseTemplateVo, trainingSchemeVo, source)))
+                    .map(Course::getId).collect(Collectors.toList());
             if(ObjectUtils.isEmpty(quoteCourseIds)){
                 return Message.error("所选课程均已被调用");
             }
         }
         //查询未被调用的课程
-        List<Course> quoteCourseList = courseMapper.selectCoursesByIds(quoteCourseIds);
-        //查询培养方案
-        TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(courseTemplateVo.getTrainingSchemeId());
+        Set<Long> includedIds = new HashSet<>(quoteCourseIds);
+        List<Course> quoteCourseList = sources.stream().filter(source -> includedIds.contains(source.getId())).collect(Collectors.toList());
 
         /**复制课程*/
         List<Course> new_courseList =new ArrayList<>();
@@ -266,32 +289,40 @@ public class CourseServiceImpl implements CourseService {
 
     /**
      * 判断源课程在当前调用范围下是否已被该培养方案调用。
-     * 课程模块为专业课程时按专业方向(subMajorId)判断同一门课是否已调用，
+     * 专业课程沿用专业方向规则；军士任职基础/任职岗位按模块、子模块和方向去重。
      * 其余课程模块按课程模块(courseModule)及子模块(courseModuleChildren)判断同一门课是否已调用。
      *
      * @param sourceCourseId           本次待调用的源课程id
      * @param invokedCourses           该培养方案下已调用的课程集合
-     * @param targetCourseModule       目标课程模块
-     * @param targetCourseModuleChildren 目标课程子模块
-     * @param targetSubMajorId         目标专业方向
+     * @param target                  目标模块与专业调用范围
      * @return 已调用返回true，否则false
      */
-    private boolean isCourseAlreadyInvoked(Long sourceCourseId, List<Course> invokedCourses,
-                                           String targetCourseModule, String targetCourseModuleChildren,
-                                           Long targetSubMajorId) {
+    private boolean isCourseAlreadyInvoked(Long sourceCourseId, List<Course> invokedCourses, CourseTemplateVo target) {
+        String targetCourseModule = target.getCourseModule();
+        String targetCourseModuleChildren = target.getCourseModuleChildren();
+        Long targetSubMajorId = target.getSubMajorId();
+        Long targetMajorId = target.getMajorId();
         boolean professional = DictContent.MAJOR_COURSES_SCHEDULE.equals(targetCourseModule);
+        boolean sergeantDirection = DictContent.MILITARY_VOCATIONAL_EDUCATION.equals(targetCourseModule)
+                && (DictContent.POSITION_FOUNDATION.equals(targetCourseModuleChildren)
+                || DictContent.DUTY_POSITION.equals(targetCourseModuleChildren));
         for (Course invoked : invokedCourses) {
             if (!Objects.equals(invoked.getSourceId(), sourceCourseId)) {
                 continue;
             }
-            if (professional) {
-                //专业课程按专业方向去重，subMajorId 为空时无法判定同一专业方向，不视为重复
-                if (targetSubMajorId != null && targetSubMajorId.equals(invoked.getSubMajorId())) {
-                    return true;
-                }
-            } else if (Objects.equals(invoked.getCourseModule(), targetCourseModule)
-                    && Objects.equals(invoked.getCourseModuleChildren(), targetCourseModuleChildren)) {
-                //非专业课程按课程模块及子模块去重
+            boolean practical = "2".equals(invoked.getType()) || "4".equals(invoked.getType());
+            if ("2".equals(invoked.getType())) {
+                if (target.getLocation() == null || Objects.equals(invoked.getLocation(), target.getLocation())) return true;
+                continue;
+            }
+            boolean directionScoped = professional || sergeantDirection || practical;
+            if ((practical && targetCourseModule == null || Objects.equals(invoked.getCourseModule(), targetCourseModule))
+                    && (practical && targetCourseModuleChildren == null || Objects.equals(invoked.getCourseModuleChildren(), targetCourseModuleChildren))
+                    && (target.getLocation() == null || Objects.equals(invoked.getLocation(), target.getLocation()))
+                    && (target.getProgramLevel() == null || Objects.equals(invoked.getProgramLevel(), target.getProgramLevel()))
+                    && (!directionScoped || (Objects.equals(invoked.getMajorId(), targetMajorId)
+                    && (targetSubMajorId == null || invoked.getSubMajorId() == null
+                        || Objects.equals(invoked.getSubMajorId(), targetSubMajorId))))) {
                 return true;
             }
         }
@@ -363,17 +394,25 @@ public class CourseServiceImpl implements CourseService {
 
     @NotNull
     private Course copyCourse(TrainingSchemeVo trainingSchemeVo, Course c, CourseTemplateVo courseTemplateVo) {
+        courseTemplateVo = invocationTarget(courseTemplateVo, trainingSchemeVo, c);
         Course course = new Course();
         BeanUtils.copyProperties(c, course);
+        course.setInvocationSubMajorIds(null);
         course.setSourceId(c.getId());
         course.setMajorId(c.getMajorId() == null ? trainingSchemeVo.getMajorId() : c.getMajorId());
         course.setCategoryId(trainingSchemeVo.getCategoryId() == null ? c.getCategoryId():trainingSchemeVo.getCategoryId());
+        if (DictContent.DISCIPLINE_CORE_COURSES_SCHEDULE.equals(c.getCourseModule())
+                || (DictContent.MAJOR_COURSES_SCHEDULE.equals(c.getCourseModule()) && "3".equals(c.getCourseAttr()))) {
+            // Applicability belongs to the source course, not the invoking scheme's discipline.
+            course.setCategoryId(c.getCategoryId());
+        }
         course.setVersion(trainingSchemeVo.getVersion());
         course.setTemplateType(2);
         course.setBindStatus(2);
         course.setId(null);
         if(ObjectUtils.isNotEmpty(courseTemplateVo.getCourseModule())){
             course.setCourseModule(courseTemplateVo.getCourseModule());
+            course.setCourseModuleChildren(courseTemplateVo.getCourseModuleChildren());
         }
         if(ObjectUtils.isNotEmpty(courseTemplateVo.getCourseModuleChildren())){
             course.setCourseModuleChildren(courseTemplateVo.getCourseModuleChildren());
@@ -381,7 +420,7 @@ public class CourseServiceImpl implements CourseService {
         if(ObjectUtils.isNotEmpty(courseTemplateVo.getMajorId())){
             course.setMajorId(courseTemplateVo.getMajorId());
         }
-        if(ObjectUtils.isNotEmpty(courseTemplateVo.getSubMajorId())){
+        if (CourseInvocationScope.isDirectionScoped(course) || courseTemplateVo.getSubMajorId() != null) {
             course.setSubMajorId(courseTemplateVo.getSubMajorId());
         }
         if(ObjectUtils.isNotEmpty(courseTemplateVo.getLocation())){
@@ -390,8 +429,45 @@ public class CourseServiceImpl implements CourseService {
         if(ObjectUtils.isNotEmpty(courseTemplateVo.getProgramLevel())){
             course.setProgramLevel(courseTemplateVo.getProgramLevel());
         }
+        if ("2".equals(course.getType())) {
+            course.setMajorId(null);
+            course.setSubMajorId(null);
+            course.setInvocationSubMajorIds(null);
+        }
+        if (course.getMajorId() != null && (course.getType() == null
+                || "1".equals(course.getType()) || "3".equals(course.getType()))) {
+            // Invocation scope belongs to the selected tree node, not the source course's applicability.
+            course.setCategoryId(trainingSchemeVo.getCategoryId() == null ? c.getCategoryId() : trainingSchemeVo.getCategoryId());
+            course.setSubMajorId(courseTemplateVo.getSubMajorId());
+            course.setMajorIds(Collections.singletonList(course.getMajorId()));
+            List<StandardMajor> directions = standardMajorMapper.selectStandardMajorByParentId(course.getMajorId());
+            course.setSubMajorIds(course.getSubMajorId() == null
+                    ? directions.stream().map(StandardMajor::getId).collect(Collectors.toList())
+                    : Collections.singletonList(course.getSubMajorId()));
+            StandardMajor major = standardMajorMapper.selectStandardMajorById(course.getMajorId());
+            if (major != null && major.getCategoryId() != null) course.setCategoryId(major.getCategoryId());
+            course.setMajorName(major == null ? null : major.getName());
+            course.setSubMajorNames(directions.stream().filter(item -> course.getSubMajorIds().contains(item.getId()))
+                    .map(StandardMajor::getName).filter(Objects::nonNull).collect(Collectors.toList()));
+            course.setSubMajorName(String.join("、", course.getSubMajorNames()));
+        }
         UserUtils.clearAndRefreshObj(course);
         return course;
+    }
+
+    private CourseTemplateVo invocationTarget(CourseTemplateVo request, TrainingSchemeVo scheme, Course source) {
+        CourseTemplateVo target = new CourseTemplateVo();
+        BeanUtils.copyProperties(request, target);
+        if (target.getMajorId() == null) {
+            target.setMajorId(scheme.getMajorId() != null ? scheme.getMajorId() : source.getMajorId());
+        }
+        if (StringUtils.isBlank(target.getCourseModule())) {
+            target.setCourseModule(source.getCourseModule());
+            target.setCourseModuleChildren(source.getCourseModuleChildren());
+        }
+        if (target.getLocation() == null) target.setLocation(source.getLocation());
+        if (target.getProgramLevel() == null) target.setProgramLevel(source.getProgramLevel());
+        return target;
     }
 
     /**
@@ -422,6 +498,12 @@ public class CourseServiceImpl implements CourseService {
 
         for (Course course : courses) {
             List<CourseSchedule> existing = course.getCourseScheduleList();
+            // Keep the explicit four-year choice; expanding it would lose the final-term rule.
+            if (ObjectUtils.isNotEmpty(existing) && existing.stream()
+                    .anyMatch(row -> "6".equals(row.getSemesterSchedule()))) {
+                skippedAlready++;
+                continue;
+            }
             boolean hasValid = false, hasLegacy = false;
             if (ObjectUtils.isNotEmpty(existing)) {
                 for (CourseSchedule cs : existing) {
@@ -532,6 +614,7 @@ public class CourseServiceImpl implements CourseService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> syncGraduationFromSource(Long trainingSchemeId) {
         Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("skippedExempt", 0);
         int coursesSynced = 0, rowsInserted = 0, skippedExisting = 0, skippedUnmapped = 0, skippedNoSourceBinding = 0;
         int totalInvoked = 0, withSourceBinding = 0;
 
@@ -550,14 +633,25 @@ public class CourseServiceImpl implements CourseService {
 
         // 只处理有源课程的被调用课程
         Map<Long, Long> invokedToSource = new LinkedHashMap<>();
+        List<Long> sourceIds = invokedCourses.stream().map(Course::getSourceId)
+                .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        Set<Long> unifiedIds = sourceIds.isEmpty() ? Collections.emptySet() : courseMapper.selectCoursesByIds(sourceIds)
+                .stream().filter(c -> Integer.valueOf(1).equals(c.getUnifiedCourse())).map(Course::getId).collect(Collectors.toSet());
+        int skippedExempt = 0;
         for (Course c : invokedCourses) {
             if (c.getSourceId() != null) {
+                if (!"2".equals(c.getType()) && !"4".equals(c.getType()) && !unifiedIds.contains(c.getSourceId())) {
+                    skippedExempt++;
+                    continue;
+                }
                 invokedToSource.put(c.getId(), c.getSourceId());
             }
         }
+        summary.put("skippedExempt", skippedExempt);
         totalInvoked = invokedToSource.size();
         if (invokedToSource.isEmpty()) {
-            summary.put("message", "培养方案下没有可同步的课程(无被调用课程)");
+            summary.put("message", skippedExempt > 0 ? "非统设课程在培养方案中绑定，已跳过；已有绑定保持不变。"
+                    : "培养方案下没有可同步的课程(无被调用课程)");
             putSyncSummary(summary, 0, 0, 0, 0, 0);
             return summary;
         }
@@ -614,14 +708,11 @@ public class CourseServiceImpl implements CourseService {
             }
             boolean anyInserted = false;
             for (Long sourceGradId : sourceGradIds) {
-                Long schemeGradId = sourceToSchemeGradId.get(sourceGradId);
-                if (schemeGradId == null) {
-                    // 方案尚未生成对应毕业要求(可能未同步毕业要求树)，跳过
-                    skippedUnmapped++;
-                    continue;
-                }
+                if (sourceGradId == null) continue;
+                // 未映射的要求仅引用在课程上，不写入方案毕业要求树。
+                Long schemeGradId = sourceToSchemeGradId.getOrDefault(sourceGradId, sourceGradId);
                 String key = invokedCourseId + "_" + schemeGradId;
-                if (existingKeys.contains(key)) {
+                if (existingKeys.contains(key) || existingKeys.contains(invokedCourseId + "_" + sourceGradId)) {
                     skippedExisting++;
                     continue;
                 }
@@ -647,31 +738,27 @@ public class CourseServiceImpl implements CourseService {
         }
 
         // 6. 生成提示信息
-        summary.put("message", buildSyncMessage(totalInvoked, withSourceBinding, schemeHasGraduationTree,
-                coursesSynced, rowsInserted, skippedExisting, skippedUnmapped, skippedNoSourceBinding));
+        summary.put("message", buildSyncMessage(totalInvoked, withSourceBinding,
+                rowsInserted, skippedExisting, skippedNoSourceBinding)
+                + (skippedExempt > 0 ? " 非统设课程跳过" + skippedExempt + "门；已有绑定保持不变。" : ""));
         putSyncSummary(summary, coursesSynced, rowsInserted, skippedExisting, skippedUnmapped, skippedNoSourceBinding);
         return summary;
     }
 
     /**
      * 根据同步结果构造提示信息：
-     * - 方案未生成毕业要求树：明确提示需先同步毕业要求树
      * - 有源课程但无总库绑定：提示源课程未绑定毕业要求
      * - 其余：给出同步结果概览
      */
-    private String buildSyncMessage(int totalInvoked, int withSourceBinding, boolean schemeHasGraduationTree,
-                                    int coursesSynced, int rowsInserted, int skippedExisting,
-                                    int skippedUnmapped, int skippedNoSourceBinding) {
-        if (!schemeHasGraduationTree) {
-            return "该培养方案尚未生成毕业要求树，无法映射总库毕业要求，未同步任何绑定。请先同步/建立毕业要求树后再执行同步。";
-        }
+    private String buildSyncMessage(int totalInvoked, int withSourceBinding,
+                                    int rowsInserted, int skippedExisting, int skippedNoSourceBinding) {
         if (withSourceBinding == 0) {
             return "被调用的课程在总库均未绑定毕业要求，无可同步内容。";
         }
         return String.format(
                 "同步完成：共 %d 门被调用课程，新增绑定 %d 条；已存在跳过 %d 条，"
-                        + "方案无对应毕业要求跳过 %d 条，源课程未绑定毕业要求跳过 %d 条。",
-                totalInvoked, rowsInserted, skippedExisting, skippedUnmapped, skippedNoSourceBinding);
+                        + "源课程未绑定毕业要求跳过 %d 门。",
+                totalInvoked, rowsInserted, skippedExisting, skippedNoSourceBinding);
     }
 
     private void putSyncSummary(Map<String, Object> summary, int coursesSynced, int rowsInserted,

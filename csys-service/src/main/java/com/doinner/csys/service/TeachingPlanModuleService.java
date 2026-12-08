@@ -49,6 +49,8 @@ import java.util.List;
  */
 public interface TeachingPlanModuleService {
 
+    List<Long> saveKnowledgeDesignsBatch(Long planId, List<TeachingPlanTargetDesign> rows);
+
     /** 专业列表（与 quoteMajor 同源）；status 按 plan+major 目标绑定情况 */
     List<TeachingPlanMajorVo> listMajor(Long teachingPlanId, Long courseId);
 
@@ -237,6 +239,8 @@ public interface TeachingPlanModuleService {
      * 拆分后每一项均为公共基础（空聚合回退源课自身 course_Module）。
      */
     boolean isPublicFoundationCourse(Long sourceCourseId);
+
+    java.util.Map<Long, Long> objectiveGraduationCourses(Long sourceCourseId, Long schemeId);
 
     /**
      * 实践训练课目(type2)是否属通识通用：聚合被引用课程的 location 多值串
