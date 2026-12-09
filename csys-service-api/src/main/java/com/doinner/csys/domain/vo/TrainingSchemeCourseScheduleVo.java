@@ -7,6 +7,10 @@ import com.doinner.csys.domain.TrainingSchemeCourseSchedule;
 import java.util.List;
 
 public class TrainingSchemeCourseScheduleVo extends TrainingSchemeCourseSchedule {
+    private String directionName;
+
+    public String getDirectionName() { return directionName; }
+    public void setDirectionName(String directionName) { this.directionName = directionName; }
 
     /** 课程名称 */
     private String courseName;

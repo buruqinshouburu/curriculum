@@ -226,22 +226,26 @@ class TrainingScheduleContractTest {
         UnpooledDataSource source = new UnpooledDataSource("org.h2.Driver",
                 "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         JdbcTemplate jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE TABLE t_csys_training_scheme (id BIGINT, direction_ids VARCHAR(4000))");
         jdbc.execute("CREATE TABLE t_csys_course (id BIGINT PRIMARY KEY, name VARCHAR(100),"
                 + "before_course_id VARCHAR(100), after_course_id VARCHAR(100), course_attr VARCHAR(10),"
                 + "type VARCHAR(10), time_week DOUBLE, unit VARCHAR(10), source_id BIGINT,"
                 + "academic_terms_number INT, semester_schedule VARCHAR(10))");
         jdbc.execute("CREATE TABLE t_csys_training_scheme_course_schedule (id BIGINT PRIMARY KEY,"
                 + "scheme_id BIGINT, course_id BIGINT, type VARCHAR(10), term INT, hours DOUBLE,"
-                + "teach_hours DOUBLE, practice_hours DOUBLE, checked INT)");
+                + "teach_hours DOUBLE, practice_hours DOUBLE, checked INT, sort_order INT,"
+                + "last_modified_time TIMESTAMP, last_modifier VARCHAR(64))");
         jdbc.execute("CREATE TABLE t_csys_course_ref_schedule (id BIGINT PRIMARY KEY, course_id BIGINT,"
                 + "semester_schedule VARCHAR(10), spring_autumn VARCHAR(10), teach_hours DOUBLE,"
                 + "practice_hours DOUBLE, time_week DOUBLE, unit VARCHAR(10))");
         jdbc.execute("INSERT INTO t_csys_course VALUES (70031,'Current',NULL,NULL,'3','1',25,'1',7003,2,'1')");
+        jdbc.execute("ALTER TABLE t_csys_course ADD sub_major_id BIGINT");
+        jdbc.execute("ALTER TABLE t_csys_course ADD direction_id BIGINT");
         jdbc.execute("ALTER TABLE t_csys_course ADD course_module VARCHAR(50) DEFAULT '69a7f33c2dc370362ef3ee70'");
         jdbc.execute("ALTER TABLE t_csys_course ADD course_module_children VARCHAR(50)");
         jdbc.execute("INSERT INTO t_csys_course_ref_schedule VALUES (202,70031,'1','3',8,0,24,'2'),"
                 + "(201,70031,'1','1',16,0,1,'1'),(301,7003,'1','1',999,999,999,'2')");
-        jdbc.execute("INSERT INTO t_csys_training_scheme_course_schedule VALUES"
+        jdbc.execute("INSERT INTO t_csys_training_scheme_course_schedule (id,scheme_id,course_id,type,term,hours,teach_hours,practice_hours,checked) VALUES"
                 + "(101,7601,70031,'1',1,999,16,0,1),(102,7601,70031,'1',1,999,8,0,1)");
         Configuration configuration = new Configuration(new Environment("schedule-test", new JdbcTransactionFactory(), source));
         try (InputStream xml = getClass().getResourceAsStream("/mapper/csys/CourseMapper.xml")) {
@@ -253,5 +257,31 @@ class TrainingScheduleContractTest {
             new XMLMapperBuilder(xml, configuration, "TrainingSchemeCourseScheduleMapper.xml", configuration.getSqlFragments()).parse();
         }
         return new SqlSessionFactoryBuilder().build(configuration).openSession(true);
+    }
+
+    @Test
+    void scheduleSortOrderPersistsAndMapsSourceId() throws Exception {
+        try (SqlSession session = scheduleSession()) {
+            TrainingSchemeCourseScheduleMapper mapper = session.getMapper(TrainingSchemeCourseScheduleMapper.class);
+            TrainingSchemeCourseSchedule second = new TrainingSchemeCourseSchedule();
+            second.setId(102L);
+            second.setSortOrder(0);
+            mapper.updateScheduleSortOrder(second);
+
+            TrainingSchemeCourseSchedule first = new TrainingSchemeCourseSchedule();
+            first.setId(101L);
+            first.setSortOrder(1);
+            mapper.updateScheduleSortOrder(first);
+
+            TrainingSchemeCourseSchedule query = new TrainingSchemeCourseSchedule();
+            query.setSchemeId(7601L);
+            List<TrainingSchemeCourseScheduleVo> rows = mapper.selectTrainingSchemeCourseScheduleList(query);
+            assertEquals(2, rows.size());
+            assertEquals(102L, rows.get(0).getId());
+            assertEquals(0, rows.get(0).getSortOrder());
+            assertEquals(7003L, rows.get(0).getSourceId());
+            assertEquals(101L, rows.get(1).getId());
+            assertEquals(1, rows.get(1).getSortOrder());
+        }
     }
 }

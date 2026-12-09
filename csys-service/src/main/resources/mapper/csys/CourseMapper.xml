@@ -3,8 +3,63 @@
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.doinner.csys.dao.CourseMapper">
+    <sql id="activeSchemeDirectionFilter">
+        and (c.type = '2' or c.direction_id is null or exists (
+            select 1 from t_csys_training_scheme active_scheme
+            where active_scheme.id = ${schemeExpression}
+              and locate(concat(',', c.direction_id, ','), concat(',', active_scheme.direction_ids, ',')) > 0
+        ))
+    </sql>
     <!-- Static include properties name the calling mapper's parameters, never user SQL. -->
     <sql id="invokedDirectionFilter">
+        <choose>
+            <when test="directionId != null">
+                and (c.type = '2' or (
+                    (c.direction_id is null or c.direction_id = #{directionId})
+                    and (locate(concat(',', #{${directionParameter}}, ','), concat(',', c.invocation_sub_major_ids, ',')) > 0
+                        or (c.invocation_sub_major_ids is null and c.sub_major_id = #{${directionParameter}})
+                        or (c.invocation_sub_major_ids is null and c.sub_major_id is null
+                            and (c.major_id is null or not (
+                                coalesce(c.type, '') in ('2', '4') or coalesce(c.course_module, '') = '69a7f33c2dc370362ef3ee70'
+                                or (coalesce(c.course_module, '') = '6a50c7bdc55a5223d91a753a'
+                                    and coalesce(c.course_module_children, '') in ('6a50c85bc55a5223d91a753d', '6a50c864c55a5223d91a753e'))
+                            ) or exists (select 1 from t_csys_std_major profession
+                                where profession.id = #{${directionParameter}} and profession.parent_id = c.major_id))))
+                    and not exists (
+                        select 1 from t_csys_course scoped
+                        inner join t_csys_training_scheme_ref_course scoped_ref on scoped_ref.course_id = scoped.id
+                        where scoped_ref.scheme_id = ${schemeExpression}
+                          and scoped.source_id = c.source_id
+                          and (scoped.direction_id is null or scoped.direction_id = #{directionId})
+                          and (locate(concat(',', #{${directionParameter}}, ','), concat(',', scoped.invocation_sub_major_ids, ',')) > 0
+                               or (scoped.invocation_sub_major_ids is null and scoped.sub_major_id = #{${directionParameter}})
+                               or (scoped.invocation_sub_major_ids is null and scoped.sub_major_id is null
+                                   and (scoped.major_id is null or not (
+                                       coalesce(scoped.type, '') in ('2', '4') or coalesce(scoped.course_module, '') = '69a7f33c2dc370362ef3ee70'
+                                       or (coalesce(scoped.course_module, '') = '6a50c7bdc55a5223d91a753a'
+                                           and coalesce(scoped.course_module_children, '') in ('6a50c85bc55a5223d91a753d', '6a50c864c55a5223d91a753e'))
+                                   ) or exists (select 1 from t_csys_std_major profession
+                                       where profession.id = #{${directionParameter}} and profession.parent_id = scoped.major_id))))
+                          and (case when scoped.direction_id is not null then 2
+                                    when scoped.invocation_sub_major_ids is not null or scoped.sub_major_id is not null then 1 else 0 end)
+                              > (case when c.direction_id is not null then 2
+                                      when c.invocation_sub_major_ids is not null or c.sub_major_id is not null then 1 else 0 end)
+                          and (scoped.major_id = c.major_id or (scoped.major_id is null and c.major_id is null))
+                          and (scoped.course_module = c.course_module or (scoped.course_module is null and c.course_module is null))
+                          and (scoped.course_module_children = c.course_module_children
+                               or (scoped.course_module_children is null and c.course_module_children is null))
+                          and (scoped.location = c.location or (scoped.location is null and c.location is null))
+                          and (scoped.program_level = c.program_level or (scoped.program_level is null and c.program_level is null))
+                    )
+                ))
+            </when>
+            <otherwise>
+                and (c.type = '2' or c.direction_id is null)
+                <include refid="com.doinner.csys.dao.CourseMapper.invokedProfessionFilter"/>
+            </otherwise>
+        </choose>
+    </sql>
+    <sql id="invokedProfessionFilter">
         and (c.type = '2' or locate(concat(',', #{${directionParameter}}, ','), concat(',', c.invocation_sub_major_ids, ',')) > 0
           or (c.invocation_sub_major_ids is null and c.sub_Major_Id = #{${directionParameter}}) or (
             c.invocation_sub_major_ids is null and c.sub_Major_Id is null
@@ -19,6 +74,7 @@
                 inner join t_csys_training_scheme_ref_course scoped_ref on scoped_ref.course_id = scoped.id
                 where scoped_ref.scheme_id = ${schemeExpression}
                   and scoped.source_id = c.source_id
+                  and scoped.direction_id is null
                   and (locate(concat(',', #{${directionParameter}}, ','), concat(',', scoped.invocation_sub_major_ids, ',')) > 0
                        or (scoped.invocation_sub_major_ids is null and scoped.sub_Major_Id = #{${directionParameter}}))
                   and (scoped.major_Id = c.major_Id or (scoped.major_Id is null and c.major_Id is null))
@@ -34,6 +90,8 @@
         <result property="majorIds" column="major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="subMajorIds" column="sub_major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="invocationSubMajorIds" column="invocation_sub_major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
+        <result property="directionId" column="direction_id"/>
+        <result property="directionName" column="direction_name"/>
         <result property="id" column="id"/>
         <result property="name" column="name"/>
         <result property="code" column="code"/>
@@ -108,6 +166,8 @@
         <result property="majorIds" column="major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="subMajorIds" column="sub_major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="invocationSubMajorIds" column="invocation_sub_major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
+        <result property="directionId" column="direction_id"/>
+        <result property="directionName" column="direction_name"/>
         <result property="id" column="id"/>
         <result property="name" column="name"/>
         <result property="code" column="code"/>
@@ -254,6 +314,7 @@
                major_ids,
                sub_major_ids,
                invocation_sub_major_ids,
+               direction_id,
                category_Id,
                exa_Method,
                program_Level,
@@ -325,6 +386,7 @@
                c.major_ids,
                c.sub_major_ids,
                c.invocation_sub_major_ids,
+               c.direction_id,
                c.category_Id,
                c.exa_Method,
                c.program_Level,
@@ -602,6 +664,7 @@
         c.major_ids,
         c.sub_major_ids,
         c.invocation_sub_major_ids,
+        c.direction_id,
         c.category_Id,
         c.exa_Method,
         c.program_Level,
@@ -686,6 +749,7 @@
         c.major_ids,
         c.sub_major_ids,
         c.invocation_sub_major_ids,
+        c.direction_id,
         c.category_Id,
         c.exa_Method,
         c.program_Level,
@@ -855,6 +919,7 @@
             <if test="majorIds != null">major_ids,</if>
             <if test="subMajorIds != null">sub_major_ids,</if>
             <if test="invocationSubMajorIds != null">invocation_sub_major_ids,</if>
+            <if test="directionId != null">direction_id,</if>
             <if test="subMajorId != null">
                 sub_Major_Id,
             </if>
@@ -1029,6 +1094,7 @@
             <if test="majorIds != null">#{majorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},</if>
             <if test="subMajorIds != null">#{subMajorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},</if>
             <if test="invocationSubMajorIds != null">#{invocationSubMajorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},</if>
+            <if test="directionId != null">#{directionId},</if>
             <if test="subMajorId != null">
                 #{subMajorId},
             </if>
@@ -1224,6 +1290,7 @@
             <if test="majorIds != null">major_ids = #{majorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},</if>
             <if test="subMajorIds != null">sub_major_ids = #{subMajorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},</if>
             <if test="invocationSubMajorIds != null">invocation_sub_major_ids = #{invocationSubMajorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},</if>
+            <if test="directionId != null">direction_id = #{directionId},</if>
             <if test="categoryId != null or majorIds != null">
                 category_Id = #{categoryId},
             </if>
@@ -1410,6 +1477,8 @@
         <result property="majorIds" column="major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="subMajorIds" column="sub_major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="invocationSubMajorIds" column="invocation_sub_major_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
+        <result property="directionId" column="direction_id"/>
+        <result property="directionName" column="direction_name"/>
         <result property="id" column="id"/>
         <result property="name" column="name"/>
         <result property="code" column="code"/>
@@ -1624,6 +1693,7 @@
         tc.major_ids,
         tc.sub_major_ids,
         tc.invocation_sub_major_ids,
+        tc.direction_id,
         tc.category_Id category_Id,
         tc.exa_Method exa_Method,
         tc.program_Level program_Level,
@@ -1848,6 +1918,7 @@
                tc.major_ids,
                tc.sub_major_ids,
                tc.invocation_sub_major_ids,
+               tc.direction_id,
                tc.category_Id            category_Id,
                tc.exa_Method             exa_Method,
                tc.program_Level          program_Level,
@@ -2277,7 +2348,7 @@
         `status`, analysis_status, course_Module,
         course_Module_Children, semester_Schedule,
         spring_Autumn, open_Year, major_Id,
-        major_ids, sub_major_ids, invocation_sub_major_ids,
+        major_ids, sub_major_ids, invocation_sub_major_ids, direction_id,
         category_Id, exa_Method, program_Level,
         time_Week, unit, sub_Major_Id, source_id,
         template_type, version, bind_status,
@@ -2297,7 +2368,7 @@
             #{course.status}, #{course.analysisStatus}, #{course.courseModule},
             #{course.courseModuleChildren}, #{course.semesterSchedule},
             #{course.springAutumn}, #{course.openYear}, #{course.majorId},
-            #{course.majorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler}, #{course.subMajorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler}, #{course.invocationSubMajorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},
+            #{course.majorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler}, #{course.subMajorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler}, #{course.invocationSubMajorIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler}, #{course.directionId},
             #{course.categoryId}, #{course.exaMethod}, #{course.programLevel},
             #{course.timeWeek}, #{course.unit}, #{course.subMajorId}, #{course.sourceId},
             #{course.templateType}, #{course.version}, #{course.bindStatus},
@@ -2520,6 +2591,7 @@
         c.major_ids,
         c.sub_major_ids,
         c.invocation_sub_major_ids,
+        c.direction_id,
         c.category_Id,
         c.exa_Method,
         c.program_Level,
@@ -2545,6 +2617,9 @@
         inner join t_csys_training_scheme_ref_course schemeRefCourse on c.id = schemeRefCourse.course_id
         <where>
             c.sysflag = 0
+            <include refid="activeSchemeDirectionFilter">
+                <property name="schemeExpression" value="schemeRefCourse.scheme_id"/>
+            </include>
             <if test="id != null">
                 and c.id = #{id}
             </if>
@@ -2666,6 +2741,12 @@
                         <property name="schemeExpression" value="schemeRefCourse.scheme_id"/>
                     </include>
                 </if>
+            </if>
+            <if test='type != "2" and invocationNodeOnly == true'>
+                <choose>
+                    <when test="directionId != null">and c.direction_id = #{directionId}</when>
+                    <otherwise>and c.direction_id is null</otherwise>
+                </choose>
             </if>
             <if test='type != "2" and invocationNodeOnly == true and subMajorId == null'>
                 and c.sub_major_id is null

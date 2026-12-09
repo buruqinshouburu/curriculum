@@ -12,6 +12,7 @@ import java.util.Map;
 
 public interface TrainingService {
     List<TrainingSchemeCourseVo> selectTrainingSchemeCoursesById(Long id, Long subMajorId);
+    List<TrainingSchemeCourseVo> selectTrainingSchemeCoursesById(Long id, Long subMajorId, Long directionId);
     TrainingSchemeVo selectTrainingSchemeById(Long id);
     List<TrainingSchemeVo> selectTrainingSchemeList(TrainingScheme trainingScheme);
     List<TrainingScheme> selectTrainingSchemeCategoryList(TrainingScheme trainingScheme);
@@ -33,6 +34,9 @@ public interface TrainingService {
     int insertTrainingSchemeCourseSchedules(List<TrainingSchemeCourseSchedule> trainingSchemeCourseSchedules);
     int deleteTrainingSchemeCourseScheduleById(Long id);
     TrainingSchemeCourseSchedule updateTrainingSchemeCourseSchedule(TrainingSchemeCourseSchedule trainingSchemeCourseSchedule);
+
+    /** 批量保存同一学期内课程拖拽排序 */
+    void updateTrainingSchemeCourseScheduleSort(List<TrainingSchemeCourseSchedule> schedules);
     TrainingSchemeCourseSchedule selectTrainingSchemeCourseScheduleById(Long id);
     List<TrainingSchemeCourseScheduleVo> selectTrainingSchemeCourseScheduleList(TrainingSchemeCourseSchedule trainingSchemeCourseSchedule);
     List<CollegeVo> selectCollegeList(CollegeVo collegeVo);
@@ -57,8 +61,10 @@ public interface TrainingService {
     void deleteTrainingSchemeIndex(Long id);
 
     TrainingSchemeVo createTrainingPlanWord(Long schemeId);
+    TrainingSchemeVo createTrainingPlanWord(Long schemeId, Long subMajorId, Long directionId);
 
     void exportTrainingCourse(HttpServletResponse response, Long schemeId, Long subMajorId);
+    void exportTrainingCourse(HttpServletResponse response, Long schemeId, Long subMajorId, Long directionId);
 
     Message BoundTrainingCourse(TrainingBoundCourseVo TrainingBoundCourseVo);
 

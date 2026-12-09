@@ -260,6 +260,8 @@ public interface CurriculumService {
 
     Map courseStatistics(Long schemeId);
 
+    Map courseStatistics(Long schemeId, Long subMajorId, Long directionId);
+
     List<TrainingSchemeCourseScheduleRankingVo> courseRanking();
 
     List courseSelectStatistics(String courseName,List<Integer> types);
@@ -346,6 +348,12 @@ public interface CurriculumService {
     TreeVo courseTreeByMajorId(Long majorId,Integer type,String courseType);
 
     Map getSchemeCourseInfo(Long schemeId);
+
+    Map getSchemeCourseInfo(Long schemeId, Long subMajorId, Long directionId);
+
+    List<Long> getScopedCourseIds(Long schemeId, Long subMajorId, Long directionId);
+
+    List<List<Long>> getAllScopedCourseIdGroups(Long schemeId);
 
     List<Course> checkSchemeCourse(TrainingCourseVo trainingCourseVo);
 }

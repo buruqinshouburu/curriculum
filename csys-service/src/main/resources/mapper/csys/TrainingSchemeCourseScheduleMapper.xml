@@ -14,6 +14,7 @@
         <result property="teachHours" column="teach_hours"/>
         <result property="practiceHours" column="practice_hours"/>
         <result property="checked" column="checked"/>
+        <result property="sortOrder" column="sort_order"/>
         <result property="createTime" column="create_time"/>
         <result property="creator" column="creator"/>
         <result property="lastModifiedTime" column="last_modified_time"/>
@@ -24,6 +25,9 @@
 
     <resultMap type="com.doinner.csys.domain.vo.TrainingSchemeCourseScheduleVo"
                id="TrainingSchemeCourseScheduleVoResult">
+        <result property="subMajorId" column="sub_major_id"/>
+        <result property="directionId" column="direction_id"/>
+        <result property="sourceId" column="source_id"/>
         <result property="id" column="id"/>
         <result property="schemeId" column="scheme_id"/>
         <result property="courseId" column="course_id"/>
@@ -37,6 +41,7 @@
         <result property="teachHours" column="teach_hours"/>
         <result property="practiceHours" column="practice_hours"/>
         <result property="checked" column="checked"/>
+        <result property="sortOrder" column="sort_order"/>
         <result property="createTime" column="create_time"/>
         <result property="creator" column="creator"/>
         <result property="lastModifiedTime" column="last_modified_time"/>
@@ -106,6 +111,8 @@
                c.time_Week,
                c.unit,
                c.source_id,
+               c.sub_major_id,
+               c.direction_id,
                c.academic_terms_number as academicTermsNumber,
                c.semester_Schedule as semesterSchedule
         from t_csys_training_scheme_course_schedule tcs
@@ -117,6 +124,9 @@
             resultMap="TrainingSchemeCourseScheduleVoResult">
         <include refid="selectTrainingSchemeCourseScheduleVo"/>
         <where>
+            <include refid="com.doinner.csys.dao.CourseMapper.activeSchemeDirectionFilter">
+                <property name="schemeExpression" value="tcs.scheme_id"/>
+            </include>
             <if test="schemeId != null">
                 and tcs.scheme_id = #{schemeId}
             </if>
@@ -147,13 +157,14 @@
             <if test="creator != null  and creator != ''">
                 and tcs.creator = #{creator}
             </if>
-            <if test="subMajorId!=null and subMajorId!=''">
+            <if test="subMajorId != null or directionId != null">
                 <include refid="com.doinner.csys.dao.CourseMapper.invokedDirectionFilter">
                     <property name="directionParameter" value="subMajorId"/>
                     <property name="schemeExpression" value="tcs.scheme_id"/>
                 </include>
             </if>
         </where>
+        order by case when tcs.sort_order is null then 1 else 0 end, tcs.sort_order asc, tcs.id asc
     </select>
 
     <select id="selectTrainingSchemeCourseScheduleById" parameterType="Long"
@@ -236,6 +247,9 @@
             </if>
             <if test="theoryHours != null">
                 #{theoryHours},
+            </if>
+            <if test="teachHours != null">
+                #{teachHours},
             </if>
             <if test="practiceHours != null">
                 #{practiceHours},
@@ -334,7 +348,19 @@
             <if test="courseAttr != null and courseAttr != ''">
                 course_attr = #{courseAttr},
             </if>
+            <if test="sortOrder != null">
+                sort_order = #{sortOrder},
+            </if>
         </trim>
+        where id = #{id}
+    </update>
+
+    <update id="updateScheduleSortOrder"
+            parameterType="com.doinner.csys.domain.TrainingSchemeCourseSchedule">
+        update t_csys_training_scheme_course_schedule
+        set sort_order = #{sortOrder},
+            last_modified_time = #{lastModifiedTime},
+            last_modifier = #{lastModifier}
         where id = #{id}
     </update>
 
@@ -381,6 +407,7 @@
                  LEFT JOIN t_csys_course c ON sc.course_id = c.id
         WHERE sc.scheme_id = #{schemeId}
         and sc.checked = 1
+        and c.type in ('1', '3')
     </select>
 
     <select id="selectHoursBySchemeIds" parameterType="Long" resultMap="TrainingSchemeCourseScheduleStatisticsVoResult">
@@ -400,6 +427,7 @@
             #{schemeId}
         </foreach>
         and sc.checked = 1
+        and c.type in ('1', '3')
     </select>
 
     <select id="selectCourseTypeBySchemeId" resultMap="StandardGraduationStatisticsVoResult">

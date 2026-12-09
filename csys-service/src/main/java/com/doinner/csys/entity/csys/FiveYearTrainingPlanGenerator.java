@@ -293,7 +293,8 @@ public class FiveYearTrainingPlanGenerator extends TrainingPlanGenerator {
     protected XWPFTable majorCoursesTable(XWPFDocument document, String title, List<TrainingSchemeCourseModel> courses) {
         // 创建表格标题
         WordUtil.createHeading(document, title, 3);
-        Map<String, List<TrainingSchemeCourseModel>> couseMap = courses.stream().collect(Collectors.groupingBy(course -> course.getSubMajorName() == null ? "**专业方向" : course.getSubMajorName()));
+        Map<String, List<TrainingSchemeCourseModel>> couseMap = courses.stream().collect(Collectors.groupingBy(
+                TrainingSchemeCourseModel::getScopeKey, LinkedHashMap::new, Collectors.toList()));
 
         // 计算总行数：表头3行 + 数据行 + 小计1行（每个专业方向一个小计）
         int dataRows = courses.size();
@@ -324,7 +325,8 @@ public class FiveYearTrainingPlanGenerator extends TrainingPlanGenerator {
             }
             XWPFTableRow row = table.getRow(moduleRowStart);
             XWPFTableCell cell1 = row.getCell(0);
-            WordUtil.setCellText(cell1, majorName, false, "1134");
+            String scopeName = courseModels.get(0).getScopeName();
+            WordUtil.setCellText(cell1, scopeName == null ? "**专业方向" : scopeName, false, "1134");
             WordUtil.mergeCellsVertical(table, 0, moduleRowStart, moduleRowEnd - 1);
             // 设置小计行（学时三列起始=5，学期起始=8）
             setTotalRow(table, moduleRowEnd, countModel, 5, 8, cellWidth);

@@ -24,6 +24,7 @@ import com.doinner.csys.service.CommonService;
 import com.doinner.csys.service.StandardService;
 import com.doinner.csys.service.TrainingService;
 import com.doinner.csys.service.CourseMajorSelectionService;
+import com.doinner.csys.permission.CoursePermissionException;
 import com.doinner.csys.utils.*;
 import com.doinner.file.api.domain.FileInfo;
 import com.doinner.file.api.domain.vo.FileInfoVO;
@@ -40,12 +41,14 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
+import org.springframework.beans.BeanWrapperImpl;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletResponse;
+import java.beans.PropertyDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -117,8 +120,16 @@ public class TrainingServiceImpl implements TrainingService {
     }
 
     @Override
+    public List<TrainingSchemeCourseVo> selectTrainingSchemeCoursesById(Long id, Long subMajorId, Long directionId) {
+        if (directionId == null) return selectTrainingSchemeCoursesById(id, subMajorId);
+        courseMajorSelectionService.validateDirection(trainingSchemeMapper.selectTrainingSchemeById(id), subMajorId, directionId);
+        return trainingSchemeMapper.selectTrainingSchemeCoursesByDirection(id, subMajorId, directionId);
+    }
+
+    @Override
     public TrainingSchemeVo selectTrainingSchemeById(Long id) {
         TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(id);
+        courseMajorSelectionService.resolveSchemeDirections(Collections.singletonList(trainingSchemeVo));
         List<SchemeDetail> schemeDetails = schemeDetailMapper.selectSchemeIdDetailList(id);
         trainingSchemeVo.setDetails(schemeDetails);
         return trainingSchemeVo;
@@ -153,6 +164,7 @@ public class TrainingServiceImpl implements TrainingService {
         }
         // 用第一条查询的分页总数包装结果，保证 DataTable 的 total 为总记录数而非当前页条数
         Page<TrainingSchemeVo> page = new Page<>();
+        courseMajorSelectionService.resolveSchemeDirections(resultList);
         page.setTotal(total);
         page.addAll(resultList);
         return page;
@@ -189,6 +201,8 @@ public class TrainingServiceImpl implements TrainingService {
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public DataSet insertTrainingScheme(TrainingSchemeVo trainingSchemeVo) {
+        courseMajorSelectionService.validateSchemeDirections(trainingSchemeVo);
+        applySingleSubMajorSchemeName(trainingSchemeVo);
         TrainingScheme trainingScheme = new TrainingScheme(trainingSchemeVo);
         UserUtils.reflash(trainingScheme);
         trainingSchemeMapper.insertTrainingScheme(trainingScheme);
@@ -459,19 +473,56 @@ public class TrainingServiceImpl implements TrainingService {
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public TrainingScheme updateTrainingScheme(TrainingSchemeVo trainingSchemeVo) {
-        TrainingScheme trainingScheme = new TrainingScheme(trainingSchemeVo);
+        boolean partial = trainingSchemeVo.getMajorId() == null && trainingSchemeVo.getSubMajorIds() == null;
+        TrainingSchemeVo effective = new TrainingSchemeVo();
+        BeanUtils.copyProperties(trainingSchemeVo, effective);
+        if (effective.getDirectionIds() == null || effective.getSubMajorIds() == null || effective.getMajorId() == null) {
+            TrainingSchemeVo stored = trainingSchemeMapper.selectTrainingSchemeById(effective.getId());
+            if (stored != null) {
+                // Full forms retain their existing null-clearing behavior.
+                if (partial) {
+                    BeanWrapperImpl request = new BeanWrapperImpl(trainingSchemeVo);
+                    String[] supplied = Arrays.stream(request.getPropertyDescriptors())
+                            .map(PropertyDescriptor::getName)
+                            .filter(name -> request.getPropertyValue(name) != null)
+                            .toArray(String[]::new);
+                    BeanUtils.copyProperties(stored, effective, supplied);
+                }
+                if (effective.getDirectionIds() == null) effective.setDirectionIds(stored.getDirectionIds());
+                if (effective.getSubMajorIds() == null) effective.setSubMajorIds(stored.getSubMajorIds());
+                if (effective.getMajorId() == null) effective.setMajorId(stored.getMajorId());
+            }
+        }
+        courseMajorSelectionService.validateSchemeDirections(effective);
+        if ((!partial || trainingSchemeVo.getVersion() != null) && applySingleSubMajorSchemeName(effective)) {
+            trainingSchemeVo.setName(effective.getName());
+        }
+        TrainingScheme trainingScheme = new TrainingScheme(partial ? effective : trainingSchemeVo);
+        trainingScheme.setDirectionIds(effective.getDirectionIds());
         UserUtils.reflash(trainingScheme);
         trainingSchemeMapper.updateTrainingScheme(trainingScheme);
         //删除包含专业
-        schemeRefMajorMapper.deleteBySchemeId(trainingScheme.getId());
-        //新增包含专业
-        saveSubMajor(trainingSchemeVo,trainingScheme);
+        if (trainingSchemeVo.getSubMajorIds() != null) {
+            schemeRefMajorMapper.deleteBySchemeId(trainingScheme.getId());
+            saveSubMajor(trainingSchemeVo,trainingScheme);
+        }
         return trainingScheme;
     }
 
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public TrainingScheme updateTrainingScheme(TrainingScheme trainingScheme) {
+        if (trainingScheme.getDirectionIds() != null || trainingScheme.getMajorId() != null || trainingScheme.getSubMajorId() != null) {
+            TrainingSchemeVo stored = trainingSchemeMapper.selectTrainingSchemeById(trainingScheme.getId());
+            if (stored != null) {
+                TrainingSchemeVo effective = new TrainingSchemeVo();
+                BeanUtils.copyProperties(stored, effective);
+                if (trainingScheme.getDirectionIds() != null) effective.setDirectionIds(trainingScheme.getDirectionIds());
+                if (trainingScheme.getMajorId() != null) effective.setMajorId(trainingScheme.getMajorId());
+                if (trainingScheme.getSubMajorId() != null) effective.setSubMajorIds(Collections.singletonList(trainingScheme.getSubMajorId()));
+                courseMajorSelectionService.validateSchemeDirections(effective);
+            }
+        }
         if (StringUtils.isNotBlank(trainingScheme.getName())) {
             String planName = trainingScheme.getName().replace(DomainFieldConstant.TRAINING_SCHEME_END, DomainFieldConstant.TRAINING_PLAN_END);
             trainingScheme.setPlanName(planName);
@@ -675,6 +726,7 @@ public class TrainingServiceImpl implements TrainingService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public TrainingSchemeCourseSchedule insertTrainingSchemeCourseSchedule(TrainingSchemeCourseSchedule trainingSchemeCourseSchedule) {
+        validateScheduleDirection(trainingSchemeCourseSchedule, null);
         TrainingSchemeCourseSchedule trainingSchemeCourseSchedule1 = new TrainingSchemeCourseSchedule(trainingSchemeCourseSchedule);
         List<TrainingSchemeCourseScheduleVo> trainingSchemeCourseScheduleVos = trainingSchemeCourseScheduleMapper.selectTrainingSchemeCourseScheduleList(trainingSchemeCourseSchedule1);
         if (CollectionUtils.isEmpty(trainingSchemeCourseScheduleVos)) {
@@ -694,6 +746,11 @@ public class TrainingServiceImpl implements TrainingService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void insertTrainingSchemeCourseSchedules(Long trainingSchemeId, List<TrainingSchemeCourseSchedule> trainingSchemeCourseScheduleList) {
+        for (TrainingSchemeCourseSchedule row : trainingSchemeCourseScheduleList) {
+            if (row.getSchemeId() == null) row.setSchemeId(trainingSchemeId);
+            if (!Objects.equals(trainingSchemeId, row.getSchemeId())) throw new CoursePermissionException(400, "排课不属于请求方案");
+            validateScheduleDirection(row, null);
+        }
         trainingSchemeCourseScheduleMapper.deleteTrainingSchemeCourseScheduleByTrainingSchemeId(trainingSchemeId);
         for (TrainingSchemeCourseSchedule trainingSchemeCourseSchedule : trainingSchemeCourseScheduleList) {
             UserUtils.reflash(trainingSchemeCourseSchedule);
@@ -704,6 +761,7 @@ public class TrainingServiceImpl implements TrainingService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int insertTrainingSchemeCourseSchedules(List<TrainingSchemeCourseSchedule> trainingSchemeCourseSchedules) {
+        for (TrainingSchemeCourseSchedule row : trainingSchemeCourseSchedules) validateScheduleDirection(row, null);
         for (TrainingSchemeCourseSchedule trainingSchemeCourseSchedule : trainingSchemeCourseSchedules) {
             UserUtils.reflash(trainingSchemeCourseSchedule);
         }
@@ -719,9 +777,72 @@ public class TrainingServiceImpl implements TrainingService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public TrainingSchemeCourseSchedule updateTrainingSchemeCourseSchedule(TrainingSchemeCourseSchedule trainingSchemeCourseSchedule) {
+        validateScheduleDirection(trainingSchemeCourseSchedule,
+                trainingSchemeCourseScheduleMapper.selectTrainingSchemeCourseScheduleById(trainingSchemeCourseSchedule.getId()));
         UserUtils.reflash(trainingSchemeCourseSchedule);
         trainingSchemeCourseScheduleMapper.updateTrainingSchemeCourseSchedule(trainingSchemeCourseSchedule);
         return trainingSchemeCourseSchedule;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateTrainingSchemeCourseScheduleSort(List<TrainingSchemeCourseSchedule> schedules) {
+        if (CollectionUtils.isEmpty(schedules)) {
+            return;
+        }
+        Long expectedSchemeId = null;
+        Integer expectedTerm = null;
+        for (int i = 0; i < schedules.size(); i++) {
+            TrainingSchemeCourseSchedule item = schedules.get(i);
+            if (item == null || item.getId() == null) {
+                throw new CoursePermissionException(400, "排课排序参数缺少排课ID");
+            }
+            TrainingSchemeCourseSchedule stored =
+                    trainingSchemeCourseScheduleMapper.selectTrainingSchemeCourseScheduleById(item.getId());
+            if (stored == null) {
+                throw new CoursePermissionException(400, "排课记录不存在，无法保存排序");
+            }
+            if (expectedSchemeId == null) {
+                expectedSchemeId = stored.getSchemeId();
+                expectedTerm = stored.getTerm();
+            } else if (!Objects.equals(expectedSchemeId, stored.getSchemeId())
+                    || !Objects.equals(expectedTerm, stored.getTerm())) {
+                throw new CoursePermissionException(400, "仅支持在当前学期内调整课程排序，禁止跨学期拖拽");
+            }
+            if (item.getTerm() != null && !Objects.equals(item.getTerm(), stored.getTerm())) {
+                throw new CoursePermissionException(400, "仅支持在当前学期内调整课程排序，禁止跨学期拖拽");
+            }
+            TrainingSchemeCourseSchedule update = new TrainingSchemeCourseSchedule();
+            update.setId(stored.getId());
+            update.setSortOrder(item.getSortOrder() != null ? item.getSortOrder() : i);
+            UserUtils.reflash(update);
+            trainingSchemeCourseScheduleMapper.updateScheduleSortOrder(update);
+        }
+    }
+
+    private void validateScheduleDirection(TrainingSchemeCourseSchedule request, TrainingSchemeCourseSchedule stored) {
+        Long direction = request.getDirectionId() != null ? request.getDirectionId() : stored == null ? null : stored.getDirectionId();
+        if (direction == null) return;
+        if (stored != null) {
+            if (request.getSchemeId() != null && !Objects.equals(request.getSchemeId(), stored.getSchemeId())
+                    || request.getCourseId() != null && !Objects.equals(request.getCourseId(), stored.getCourseId())) {
+                throw new CoursePermissionException(400, "不能改变排课所属方案或课程");
+            }
+            request.setSchemeId(stored.getSchemeId());
+            request.setCourseId(stored.getCourseId());
+        }
+        TrainingSchemeVo scheme = trainingSchemeMapper.selectTrainingSchemeById(request.getSchemeId());
+        Long subMajorId = request.getSubMajorId() != null ? request.getSubMajorId() : stored == null ? null : stored.getSubMajorId();
+        courseMajorSelectionService.validateDirection(scheme, subMajorId, direction);
+        Course course = courseMapper.selectCourseById(request.getCourseId());
+        TrainingSchemeRefCourse query = new TrainingSchemeRefCourse();
+        query.setSchemeId(request.getSchemeId());
+        query.setCourseId(request.getCourseId());
+        boolean bound = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseList(query).stream()
+                .anyMatch(ref -> Objects.equals(ref.getSchemeId(), request.getSchemeId()) && Objects.equals(ref.getCourseId(), request.getCourseId()));
+        if (!bound || course == null || CourseInvocationScope.forDirection(Collections.singletonList(course), subMajorId, direction, scheme.getMajorId()).isEmpty()) {
+            throw new CoursePermissionException(400, "课程不属于请求方案或专业方向");
+        }
     }
 
     @Override
@@ -731,6 +852,10 @@ public class TrainingServiceImpl implements TrainingService {
 
     @Override
     public List<TrainingSchemeCourseScheduleVo> selectTrainingSchemeCourseScheduleList(TrainingSchemeCourseSchedule trainingSchemeCourseSchedule) {
+        if (trainingSchemeCourseSchedule.getDirectionId() != null) {
+            courseMajorSelectionService.validateDirection(trainingSchemeMapper.selectTrainingSchemeById(trainingSchemeCourseSchedule.getSchemeId()),
+                    trainingSchemeCourseSchedule.getSubMajorId(), trainingSchemeCourseSchedule.getDirectionId());
+        }
         List<TrainingSchemeCourseScheduleVo> trainingSchemeCourseScheduleVos = trainingSchemeCourseScheduleMapper.selectTrainingSchemeCourseScheduleList(trainingSchemeCourseSchedule);
 
         Map<Long, TrainingSchemeCourseScheduleVo> map = trainingSchemeCourseScheduleVos.stream().collect(Collectors.toMap(TrainingSchemeCourseScheduleVo::getId, trainingSchemeCourseScheduleVo -> trainingSchemeCourseScheduleVo));
@@ -1449,8 +1574,16 @@ public class TrainingServiceImpl implements TrainingService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public TrainingSchemeVo createTrainingPlanWord(Long schemeId) {
+        return createTrainingPlanWord(schemeId, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public TrainingSchemeVo createTrainingPlanWord(Long schemeId, Long subMajorId, Long directionId) {
         //查询培养方案
         TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(schemeId);
+        courseMajorSelectionService.resolveSchemeDirections(Collections.singletonList(trainingSchemeVo));
+        courseMajorSelectionService.validateDirection(trainingSchemeVo, subMajorId, directionId);
         //根据专业查找对应的毕业要求
         StandardGraduation standardGraduation = new StandardGraduation();
         standardGraduation.setSchemeId(schemeId);
@@ -1468,6 +1601,7 @@ public class TrainingServiceImpl implements TrainingService {
         if (ObjectUtils.isNotEmpty(trainingSchemeCourseVos)) {
             courses.addAll(courseMapper.selectCoursesByIds(trainingSchemeCourseVos.stream().map(tc -> tc.getId()).collect(Collectors.toList())));
         }
+        if (subMajorId != null) courses = CourseInvocationScope.forDirection(courses, subMajorId, directionId, trainingSchemeVo.getMajorId());
         //根据专业查找培养目标
         courseMajorSelectionService.resolveNames(courses);
         List<StandardCultivationTarget> standardCultivationTargetList = new ArrayList<>();
@@ -1479,19 +1613,37 @@ public class TrainingServiceImpl implements TrainingService {
         //更换适用对象（培养层次）名称
         SysDictData dictData = CurDictUtils.getDictData("sys_education_level", trainingSchemeVo.getEducationLevel());
         trainingSchemeVo.setEducationLevelName(dictData.getDictLabel());
+        TrainingSchemeVo exportScheme = new TrainingSchemeVo();
+        BeanUtils.copyProperties(trainingSchemeVo, exportScheme);
+        if (subMajorId != null) {
+            exportScheme.setSubMajorIds(Collections.singletonList(subMajorId));
+            exportScheme.setDirectionIds(directionId == null ? Collections.emptyList() : Collections.singletonList(directionId));
+        }
         //创建培养方案导出模型类
         TrainingPlanModel trainingPlanModel = new TrainingPlanModel(standardGraduations,
                 standardCultivationTargetList,
                 teachingProgrammeInstanceExtracts,
                 courses,
                 trainingSchemeCourseScheduleVos,
-                trainingSchemeVo);
+                exportScheme);
         String documentName = trainingSchemeVo.getName();
-        if (trainingSchemeVo.getSubMajorIds() != null && trainingSchemeVo.getSubMajorIds().size() == 1
-                && trainingSchemeVo.getSubMajorNames() != null && trainingSchemeVo.getSubMajorNames().size() == 1
-                && StringUtils.isNotBlank(trainingSchemeVo.getSubMajorNames().get(0))) {
-            documentName = trainingSchemeVo.getSubMajorNames().get(0);
+        if (subMajorId != null) {
+            StandardMajor scope = standardMajorMapper.selectStandardMajorById(directionId == null ? subMajorId : directionId);
+            if (scope != null) documentName = scope.getName();
             trainingPlanModel.setTrainingPlanName(documentName);
+        }
+        if (subMajorId == null && trainingSchemeVo.getSubMajorIds() != null && trainingSchemeVo.getSubMajorIds().size() == 1) {
+            String singleSubMajorName = (trainingSchemeVo.getSubMajorNames() != null && trainingSchemeVo.getSubMajorNames().size() == 1)
+                    ? trainingSchemeVo.getSubMajorNames().get(0) : null;
+            if (StringUtils.isBlank(singleSubMajorName)) {
+                StandardMajor singleMajor = standardMajorMapper.selectStandardMajorById(trainingSchemeVo.getSubMajorIds().get(0));
+                if (singleMajor != null) singleSubMajorName = singleMajor.getName();
+            }
+            if (StringUtils.isNotBlank(singleSubMajorName)) {
+                documentName = buildSingleSubMajorDocumentName(
+                        trainingSchemeVo.getVersion(), singleSubMajorName, resolveCategoryName(trainingSchemeVo));
+                trainingPlanModel.setTrainingPlanName(documentName);
+            }
         }
         //模型类中字典表转换
         translateDict(trainingPlanModel);
@@ -1528,6 +1680,78 @@ public class TrainingServiceImpl implements TrainingService {
     }
 
     /**
+     * 当培养方案仅关联单个专业时，自动将培养方案名称同步为“{年份}{专业}专业培养方案”。
+     */
+    private boolean applySingleSubMajorSchemeName(TrainingSchemeVo scheme) {
+        if (scheme == null || scheme.getSubMajorIds() == null || scheme.getSubMajorIds().size() != 1) {
+            return false;
+        }
+        Long singleMajorId = scheme.getSubMajorIds().get(0);
+        if (singleMajorId == null) {
+            return false;
+        }
+        String singleSubMajorName = (scheme.getSubMajorNames() != null && scheme.getSubMajorNames().size() == 1)
+                ? scheme.getSubMajorNames().get(0) : null;
+        if (StringUtils.isBlank(singleSubMajorName) && standardMajorMapper != null) {
+            StandardMajor singleMajor = standardMajorMapper.selectStandardMajorById(singleMajorId);
+            if (singleMajor != null) {
+                singleSubMajorName = singleMajor.getName();
+            }
+        }
+        if (StringUtils.isBlank(singleSubMajorName)) {
+            return false;
+        }
+        String normalizedName = buildSingleSubMajorDocumentName(
+                scheme.getVersion(), singleSubMajorName, resolveCategoryName(scheme));
+        if (StringUtils.isBlank(normalizedName)) {
+            return false;
+        }
+        scheme.setName(normalizedName);
+        return true;
+    }
+
+    private String resolveCategoryName(TrainingSchemeVo scheme) {
+        if (scheme == null) {
+            return null;
+        }
+        if (StringUtils.isNotBlank(scheme.getCategoryName())) {
+            return scheme.getCategoryName();
+        }
+        if (scheme.getCategoryId() != null && trainingSchemeCategoryMapper != null) {
+            TrainingSchemeCategory category = trainingSchemeCategoryMapper.selectTrainingSchemeCategoryById(scheme.getCategoryId());
+            if (category != null) {
+                return category.getName();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 当培养方案仅关联单个专业时，生成名称规则：
+     * - 学科门类为“创新拓展班”时去掉“专业”二字：{年份}{专业名}培养方案；
+     * - 其他门类统一为：{年份}{专业名}专业培养方案（若专业名已含“专业”则不重复拼接）。
+     */
+    static String buildSingleSubMajorDocumentName(String version, String subMajorName) {
+        return buildSingleSubMajorDocumentName(version, subMajorName, null);
+    }
+
+    static String buildSingleSubMajorDocumentName(String version, String subMajorName, String categoryName) {
+        String safeVersion = StringUtils.trimToEmpty(version);
+        String safeMajor = StringUtils.trimToEmpty(subMajorName);
+        if (StringUtils.isBlank(safeMajor)) {
+            return safeMajor;
+        }
+        boolean isInnovationClass = "创新拓展班".equals(StringUtils.trimToEmpty(categoryName));
+        String majorPart;
+        if (isInnovationClass) {
+            majorPart = safeMajor.endsWith("专业") ? safeMajor.substring(0, safeMajor.length() - 2) : safeMajor;
+        } else {
+            majorPart = safeMajor.endsWith("专业") ? safeMajor : safeMajor + "专业";
+        }
+        return safeVersion + majorPart + "培养方案";
+    }
+
+    /**
      * 根据培养方案适用对象（培养层次 educationLevel）选择培养方案生成器：
      * 值为 7（英烈子女班）或 8（生长军官学员及英烈子女班）时使用五年制生成器（启用第五学年）；
      * 值为 3（军士职业技术教育学员）时使用军士三年制生成器；
@@ -1545,17 +1769,23 @@ public class TrainingServiceImpl implements TrainingService {
 
     @Override
     public void exportTrainingCourse(HttpServletResponse response, Long schemeId, Long subMajorId) {
+        exportTrainingCourse(response, schemeId, subMajorId, null);
+    }
+
+    @Override
+    public void exportTrainingCourse(HttpServletResponse response, Long schemeId, Long subMajorId, Long directionId) {
+        TrainingSchemeVo scheme = trainingSchemeMapper.selectTrainingSchemeById(schemeId);
+        if (directionId != null) courseMajorSelectionService.validateDirection(scheme, subMajorId, directionId);
         try {
             ArrayList<TrainingCourseExportVo> exportCourseList = new ArrayList<>();
             //查询专业方向
-            StandardMajor subMajor = standardMajorMapper.selectStandardMajorById(subMajorId);
+            StandardMajor subMajor = standardMajorMapper.selectStandardMajorById(directionId == null ? subMajorId : directionId);
             //查询关联课程
             List<TrainingSchemeCourseVo> trainingSchemeCourseVos = trainingSchemeMapper.selectTrainingSchemeCoursesById(schemeId);
             //查询课程全部信息
             if(ObjectUtils.isNotEmpty(trainingSchemeCourseVos)) {
                 List<Course> courses = courseMapper.selectCoursesByIds(trainingSchemeCourseVos.stream().map(tc -> tc.getId()).collect(Collectors.toList()));
-                TrainingSchemeVo scheme = trainingSchemeMapper.selectTrainingSchemeById(schemeId);
-                List<Course> filterCourse = CourseInvocationScope.forDirection(courses, subMajorId, scheme.getMajorId());
+                List<Course> filterCourse = CourseInvocationScope.forDirection(courses, subMajorId, directionId, scheme.getMajorId());
                 for (Course course : filterCourse) {
                     TrainingCourseExportVo trainingCourseExportVo = new TrainingCourseExportVo();
                     BeanUtils.copyProperties(course, trainingCourseExportVo);

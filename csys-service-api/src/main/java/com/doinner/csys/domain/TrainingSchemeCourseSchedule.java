@@ -85,6 +85,15 @@ public class TrainingSchemeCourseSchedule extends AbstractDoinnerLogicalDelBaseE
     private Double credits;
     private Long sourceId;
     private Long subMajorId;
+    private Long directionId;
+    /** 学期内课程拖拽排序号（升序展示，为空时沿用默认排序） */
+    private Integer sortOrder;
+
+    public Long getDirectionId() { return directionId; }
+    public void setDirectionId(Long directionId) { this.directionId = directionId; }
+
+    public Integer getSortOrder() { return sortOrder; }
+    public void setSortOrder(Integer sortOrder) { this.sortOrder = sortOrder; }
 
 
     public TrainingSchemeCourseSchedule() {

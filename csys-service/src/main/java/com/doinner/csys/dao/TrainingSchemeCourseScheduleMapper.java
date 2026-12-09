@@ -58,6 +58,14 @@ public interface TrainingSchemeCourseScheduleMapper {
     int updateTrainingSchemeCourseSchedule(TrainingSchemeCourseSchedule trainingSchemeCourseSchedule);
 
     /**
+     * 更新排课在当前学期内的排序号
+     *
+     * @param trainingSchemeCourseSchedule 含 id 与 sortOrder 的排课记录
+     * @return 结果
+     */
+    int updateScheduleSortOrder(TrainingSchemeCourseSchedule trainingSchemeCourseSchedule);
+
+    /**
      * 删除培养方案排课
      *
      * @param id 培养方案排课主键

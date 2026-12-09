@@ -265,6 +265,13 @@ public class Course extends AbstractDoinnerLogicalDelBaseEntity {
 
     // 专业方向
     private Long subMajorId;
+    private Long directionId;
+    private String directionName;
+
+    public Long getDirectionId() { return directionId; }
+    public void setDirectionId(Long directionId) { this.directionId = directionId; }
+    public String getDirectionName() { return directionName; }
+    public void setDirectionName(String directionName) { this.directionName = directionName; }
     private String subMajorName;
 
     // 门类id

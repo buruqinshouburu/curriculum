@@ -512,29 +512,31 @@ public class CurriculumController {
 
 
     /**
-     * 根据培养方案ID查看知识点查重结果
+     * 根据培养方案ID查看知识点查重结果（支持按专业/专业方向区分）
      */
     @GetMapping("/course/checkPoint")
     @ApiOperation("根据培养方案ID查看知识点查重统计结果")
-    public DataSet<KnowledgeChekTotalVo> checkPoint(Long schemeId) {
-        //查询培养方案信息
-        TrainingSchemeVo trainingSchemeVo = trainingService.selectTrainingSchemeById(schemeId);
-        //查询培养方案下的知识领域
-        List<TrainingSchemeRefCourse> trainingSchemeRefCourses = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseByTrainingSchemeVoId(schemeId);
-        return DataSet.success(knowLedgeCheckLogService.selectCheckPointLogNoList(trainingSchemeRefCourses.stream().map(t->t.getCourseId()).collect(Collectors.toList())));
+    public DataSet<KnowledgeChekTotalVo> checkPoint(
+            @RequestParam(value = "schemeId", required = false) Long schemeId,
+            @RequestParam(value = "subMajorId", required = false) Long subMajorId,
+            @RequestParam(value = "directionId", required = false) Long directionId) {
+        List<Long> courseIds = courseService.getScopedCourseIds(schemeId, subMajorId, directionId);
+        return DataSet.success(knowLedgeCheckLogService.selectCheckPointLogNoList(courseIds));
     }
 
     /**
-     * 根据培养方案ID查看知识点查重结果
+     * 根据培养方案ID查看知识点查重结果（支持按专业/专业方向区分）
      */
     @GetMapping("/knowledge/checkLogBySchemeId")
     @ApiOperation("根据培养方案ID查看知识点查重统计结果+知识点查重list")
-    public DataSet<KnowledgeChekTotalVo> selectCheckPointLogBySchemeId(Long schemeId) {
+    public DataSet<KnowledgeChekTotalVo> selectCheckPointLogBySchemeId(
+            @RequestParam(value = "schemeId", required = false) Long schemeId,
+            @RequestParam(value = "subMajorId", required = false) Long subMajorId,
+            @RequestParam(value = "directionId", required = false) Long directionId) {
         if (ObjectUtils.isEmpty(schemeId)) {
             return DataSet.error("数据为空！");
         }
-        List<Long> courseIds = knowLedgeCheckLogService.getCourseIdsBySchemeId(schemeId);
-        //knowLedgeCheckLogService.knowledgePointCheck(courseIds);
+        List<Long> courseIds = courseService.getScopedCourseIds(schemeId, subMajorId, directionId);
         KnowledgeChekTotalVo vo = knowLedgeCheckLogService.selectCheckPointLog(courseIds);
         return DataSet.success(vo);
     }
@@ -545,9 +547,12 @@ public class CurriculumController {
      */
     @GetMapping("/knowledge/checkLogBySchemeId/export")
     @ApiOperation("导出知识点查重结果")
-    public void selectCheckPointLogExportBySchemeId(HttpServletResponse response, Long schemeId) {
-        // todo 培养方案和知识领域
-        List<Long> courseIds = knowLedgeCheckLogService.getCourseIdsBySchemeId(schemeId);
+    public void selectCheckPointLogExportBySchemeId(
+            HttpServletResponse response,
+            @RequestParam(value = "schemeId", required = false) Long schemeId,
+            @RequestParam(value = "subMajorId", required = false) Long subMajorId,
+            @RequestParam(value = "directionId", required = false) Long directionId) {
+        List<Long> courseIds = courseService.getScopedCourseIds(schemeId, subMajorId, directionId);
         List<KnowledgeCheckLog> voList = knowLedgeCheckLogService.selectCheckPointLogListBySchemeId(courseIds);
         response.setContentType("application/x-download");
         String fileName = DomainFieldConstant.KNOWLEDGE_CHECK_EXCEL_NAME;
@@ -580,8 +585,11 @@ public class CurriculumController {
      */
     @GetMapping("/course/statistics")
     @ApiOperation("统计课程数，知识单元，知识点总数1.2.3级标准，和课程支撑度")
-    public DataSet courseStatistics(Long schemeId) {
-        Map map = courseService.courseStatistics(schemeId);
+    public DataSet courseStatistics(
+            @RequestParam(value = "schemeId", required = false) Long schemeId,
+            @RequestParam(value = "subMajorId", required = false) Long subMajorId,
+            @RequestParam(value = "directionId", required = false) Long directionId) {
+        Map map = courseService.courseStatistics(schemeId, subMajorId, directionId);
         return DataSet.success(map);
     }
 
@@ -764,7 +772,10 @@ public class CurriculumController {
         try {
             ArrayList<KnowledgeCheckLog> knowledgeCheckLogList = new ArrayList<>();
             if (ObjectUtils.isNotEmpty(kCheckExportVo.getSchemeId())) {
-                List<Long> courseIds=knowledgeSourceService.KnowledgePointCheckAllBySchemeId(kCheckExportVo.getSchemeId());
+                List<Long> courseIds = courseService.getScopedCourseIds(
+                        kCheckExportVo.getSchemeId(),
+                        kCheckExportVo.getSubMajorId(),
+                        kCheckExportVo.getDirectionId());
                 if (CollectionUtils.isNotEmpty(courseIds)) {
                     knowledgeCheckLogList.addAll(knowLedgeCheckLogService.selectKnowledgeCheckLogs(courseIds));
                 }
@@ -793,22 +804,25 @@ public class CurriculumController {
 
 
     /**
-     * 获取课程详细信息
+     * 获取课程详细信息（支持按专业/专业方向区分）
      */
     @GetMapping(value = "/schemeCourseInfo/{schemeId}")
-    public DataSet<Map> getSchemeCourseInfo(@PathVariable("schemeId") Long schemeId) {
-        return DataSet.success(courseService.getSchemeCourseInfo(schemeId));
+    public DataSet<Map> getSchemeCourseInfo(
+            @PathVariable("schemeId") Long schemeId,
+            @RequestParam(value = "subMajorId", required = false) Long subMajorId,
+            @RequestParam(value = "directionId", required = false) Long directionId) {
+        return DataSet.success(courseService.getSchemeCourseInfo(schemeId, subMajorId, directionId));
     }
 
     /**
-     * 根据学院ID知识点查重
+     * 根据培养方案ID按方案下所有专业/专业方向分别触发知识点查重
      */
     @GetMapping("/knowledge/checkAll/{schemeId}")
     @ApiOperation("根据培养方案ID知识点查重")
     public Message KnowledgePointCheckAllBySchemeId(@PathVariable("schemeId") Long schemeId) {
-          List<Long> courseIds=knowledgeSourceService.KnowledgePointCheckAllBySchemeId(schemeId);
-        if (CollectionUtils.isNotEmpty(courseIds)) {
-            knowLedgeCheckLogService.knowledgePointCheck(courseIds);
+        List<List<Long>> scopedGroups = courseService.getAllScopedCourseIdGroups(schemeId);
+        if (CollectionUtils.isNotEmpty(scopedGroups)) {
+            knowLedgeCheckLogService.knowledgePointCheckScoped(scopedGroups);
         }
         return Message.success();
     }

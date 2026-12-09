@@ -66,6 +66,17 @@ public class TrainingSchemeVo extends AbstractLogicalDelBaseEntity {
 
     private List<String> subMajorNames;
 
+    private List<Long> directionIds;
+    private List<String> directionNames;
+    private List<DirectionVo> directionList;
+
+    public List<Long> getDirectionIds() { return directionIds; }
+    public void setDirectionIds(List<Long> directionIds) { this.directionIds = directionIds; }
+    public List<String> getDirectionNames() { return directionNames; }
+    public void setDirectionNames(List<String> directionNames) { this.directionNames = directionNames; }
+    public List<DirectionVo> getDirectionList() { return directionList; }
+    public void setDirectionList(List<DirectionVo> directionList) { this.directionList = directionList; }
+
     /**
      * 技术指挥分类(class)    0：未分类、1：技术类、2：指挥类
      */

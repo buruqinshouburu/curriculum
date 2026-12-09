@@ -34,13 +34,21 @@ $taskSources = @(
     (Join-Path $taskRepo 'csys-service-api/src/main/java/com/doinner/csys/domain/vo/TrainingSchemeCourseScheduleVo.java')
     (Join-Path $taskRepo 'csys-service/src/main/java/com/doinner/csys/service/impl/TrainingServiceImpl.java')
     (Join-Path $taskRepo 'csys-service/src/main/java/com/doinner/csys/service/impl/CurriculumServiceImpl.java')
+    (Join-Path $taskRepo 'csys-service/src/main/java/com/doinner/csys/service/impl/KnowledgeCheckLogServiceImpl.java')
     (Join-Path $taskRepo 'csys-service/src/main/java/com/doinner/csys/service/impl/CourseServiceImpl.java')
+    (Join-Path $taskRepo 'csys-service/src/main/java/com/doinner/csys/controller/CurriculumController.java')
+    (Join-Path $taskRepo 'csys-service/src/main/java/com/doinner/csys/controller/TrainingController.java')
+    (Join-Path $taskRepo 'csys-service/src/main/java/com/doinner/csys/utils/SchemeOverviewCalculator.java')
     (Join-Path $taskRepo 'csys-service/src/main/java/com/doinner/csys/handler/CourseMajorIdsTypeHandler.java')
+    (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/SchemeOverviewCalculatorTest.java')
     (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/CourseMajorSelectionTest.java')
     (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/CourseInvocationScopeTest.java')
     (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/SourceCourseScheduleSyncTest.java')
     (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/CourseCreditRulesTest.java')
     (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/TrainingScheduleContractTest.java')
+    (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/SchemeDirectionSupportTest.java')
+    (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/SchemeDirectionSaveExportTest.java')
+    (Join-Path $taskRepo 'csys-service/src/test/java/com/doinner/csys/SchemeDirectionGlobalCourseTest.java')
 )
 New-Item -ItemType Directory -Force -Path $taskOutput | Out-Null
 $taskQuote = { param($value) '"' + ($value -replace '\\', '/') + '"' }
@@ -57,6 +65,10 @@ $taskRun = @('-cp', (& $taskQuote $taskClasspath), 'org.junit.platform.console.C
     '--select-class', 'com.doinner.csys.SourceCourseScheduleSyncTest',
     '--select-class', 'com.doinner.csys.CourseMajorSelectionTest',
     '--select-class', 'com.doinner.csys.CourseInvocationScopeTest',
+    '--select-class', 'com.doinner.csys.SchemeDirectionSupportTest',
+    '--select-class', 'com.doinner.csys.SchemeDirectionSaveExportTest',
+    '--select-class', 'com.doinner.csys.SchemeDirectionGlobalCourseTest',
+    '--select-class', 'com.doinner.csys.SchemeOverviewCalculatorTest',
     '--select-method', (& $taskQuote 'com.doinner.csys.CourseCreditRulesTest#sourceUpdateNormalizesUsingStoredTypeAndOptionalAttributeWhenOmitted'),
     '--select-method', (& $taskQuote 'com.doinner.csys.CourseCreditRulesTest#libraryNormalizationDoesNotAddChangesToExistingInvocationPropagation'),
     '--disable-ansi-colors', '--details=summary')

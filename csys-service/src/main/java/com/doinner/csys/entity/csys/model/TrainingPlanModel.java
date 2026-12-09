@@ -292,6 +292,39 @@ public class TrainingPlanModel {
     }
 
     private List<Course> expandDirectionCourses(List<Course> courses, TrainingSchemeVo scheme) {
+        courses = CourseInvocationScope.forSchemeDirections(courses, scheme.getDirectionIds());
+        if (ObjectUtils.isNotEmpty(scheme.getDirectionIds())) {
+            List<Course> scoped = courses.stream().filter(course -> !"2".equals(course.getType())
+                    && (CourseInvocationScope.isDirectionScoped(course) || CourseInvocationScope.hasExplicitDirections(course)
+                    || course.getDirectionId() != null)).collect(Collectors.toList());
+            List<Course> result = courses.stream().filter(course -> !scoped.contains(course)).collect(Collectors.toList());
+            for (Long subMajorId : scheme.getSubMajorIds()) {
+                List<com.doinner.csys.domain.vo.DirectionVo> directions = scheme.getDirectionList().stream()
+                        .filter(direction -> Objects.equals(direction.getParentId(), subMajorId)
+                                && scheme.getDirectionIds().contains(direction.getId())).collect(Collectors.toList());
+                if (directions.isEmpty()) {
+                    for (Course course : CourseInvocationScope.forDirection(scoped, subMajorId, scheme.getMajorId())) {
+                        if (course.getDirectionId() != null) continue;
+                        Course copy = new Course();
+                        BeanUtils.copyProperties(course, copy);
+                        copy.setSubMajorId(subMajorId);
+                        result.add(copy);
+                    }
+                } else {
+                    for (com.doinner.csys.domain.vo.DirectionVo direction : directions) {
+                        for (Course course : CourseInvocationScope.forDirection(scoped, subMajorId, direction.getId(), scheme.getMajorId())) {
+                            Course copy = new Course();
+                            BeanUtils.copyProperties(course, copy);
+                            copy.setSubMajorId(subMajorId);
+                            copy.setDirectionId(direction.getId());
+                            copy.setDirectionName(direction.getName());
+                            result.add(copy);
+                        }
+                    }
+                }
+            }
+            return result;
+        }
         if (ObjectUtils.isEmpty(scheme.getSubMajorIds())) {
             return courses;
         }
@@ -401,6 +434,8 @@ public class TrainingPlanModel {
         courseModel.setMajorId(course.getMajorId());
         //专业方向：透传 subMajorId，后续在 translateDict 中查询专业方向名称
         courseModel.setSubmajorId(course.getSubMajorId());
+        courseModel.setDirectionId(course.getDirectionId());
+        courseModel.setDirectionName(course.getDirectionName());
         courseModel.setCourseModelId(course.getCourseModule());
         courseModel.setCourseModeChildrenId(course.getCourseModuleChildren());
         courseModel.setRemark(course.getRemark());
@@ -430,6 +465,8 @@ public class TrainingPlanModel {
         Map<Integer, Double> termHoursMap = new LinkedHashMap<>();
         if (ObjectUtils.isNotEmpty(trainingSchemeCourseScheduleVos)) {
             for (TrainingSchemeCourseScheduleVo courseSchedule : trainingSchemeCourseScheduleVos) {
+                if (!"2".equals(course.getType()) && courseSchedule.getDirectionId() != null
+                        && !Objects.equals(courseSchedule.getDirectionId(), course.getDirectionId())) continue;
                 if (!"2".equals(course.getType()) && courseSchedule.getSubMajorId() != null && course.getSubMajorId() != null
                         && !Objects.equals(courseSchedule.getSubMajorId(), course.getSubMajorId())) continue;
                 if (ObjectUtils.isNotEmpty(courseSchedule.getTeachHours())) {

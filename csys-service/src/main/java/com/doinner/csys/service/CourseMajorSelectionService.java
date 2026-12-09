@@ -4,6 +4,7 @@ import com.doinner.csys.dao.StandardMajorMapper;
 import com.doinner.csys.domain.Course;
 import com.doinner.csys.domain.StandardMajor;
 import com.doinner.csys.domain.vo.TrainingSchemeVo;
+import com.doinner.csys.domain.vo.DirectionVo;
 import com.doinner.csys.entity.csys.model.DictContent;
 import com.doinner.csys.permission.CoursePermissionException;
 import com.doinner.csys.utils.CourseInvocationScope;
@@ -25,6 +26,55 @@ public class CourseMajorSelectionService {
 
     public CourseMajorSelectionService(StandardMajorMapper majorMapper) {
         this.majorMapper = majorMapper;
+    }
+
+    public void validateSchemeDirections(TrainingSchemeVo scheme) {
+        List<Long> ids = scheme.getDirectionIds();
+        if (ids == null || ids.isEmpty()) return;
+        if (ids.stream().anyMatch(id -> id == null || id <= 0) || scheme.getSubMajorIds() == null) {
+            throw new CoursePermissionException(400, "专业方向必须属于已选专业");
+        }
+        Map<Long, StandardMajor> options = majorMapper.selectStandardMajorByIds(new ArrayList<>(new LinkedHashSet<>(ids)))
+                .stream().collect(Collectors.toMap(StandardMajor::getId, Function.identity()));
+        for (Long id : ids) {
+            if (!options.containsKey(id) || !scheme.getSubMajorIds().contains(options.get(id).getParentId())) {
+                throw new CoursePermissionException(400, "专业方向必须属于已选专业");
+            }
+        }
+        if (scheme.getMajorId() != null) {
+            for (Long parentId : options.values().stream().map(StandardMajor::getParentId).distinct().collect(Collectors.toList())) {
+                StandardMajor parent = majorMapper.selectStandardMajorById(parentId);
+                if (parent == null || !Objects.equals(parent.getParentId(), scheme.getMajorId())) {
+                    throw new CoursePermissionException(400, "专业方向所属专业不属于方案专业类");
+                }
+            }
+        }
+    }
+
+    public void validateDirection(TrainingSchemeVo scheme, Long subMajorId, Long directionId) {
+        if (directionId == null) return;
+        StandardMajor direction = majorMapper.selectStandardMajorById(directionId);
+        if (scheme == null || directionId <= 0 || subMajorId == null || direction == null
+                || scheme.getDirectionIds() == null || !scheme.getDirectionIds().contains(directionId)
+                || scheme.getSubMajorIds() == null || !scheme.getSubMajorIds().contains(subMajorId)
+                || !Objects.equals(direction.getParentId(), subMajorId)) {
+            throw new CoursePermissionException(400, "专业方向不属于方案或请求专业");
+        }
+    }
+
+    public void resolveSchemeDirections(List<TrainingSchemeVo> schemes) {
+        List<Long> ids = schemes.stream().filter(Objects::nonNull).filter(s -> s.getDirectionIds() != null)
+                .flatMap(s -> s.getDirectionIds().stream()).distinct().collect(Collectors.toList());
+        Map<Long, StandardMajor> options = ids.isEmpty() ? Collections.emptyMap()
+                : majorMapper.selectStandardMajorByIds(ids).stream().collect(Collectors.toMap(StandardMajor::getId, Function.identity()));
+        for (TrainingSchemeVo scheme : schemes) {
+            if (scheme == null) continue;
+            List<DirectionVo> directions = scheme.getDirectionIds() == null ? Collections.emptyList()
+                    : scheme.getDirectionIds().stream().distinct().map(options::get).filter(Objects::nonNull)
+                    .map(m -> new DirectionVo(m.getId(), m.getName(), m.getParentId())).collect(Collectors.toList());
+            scheme.setDirectionList(directions);
+            scheme.setDirectionNames(directions.stream().map(DirectionVo::getName).collect(Collectors.toList()));
+        }
     }
 
     public void validateInvocation(Course request, Course stored, List<TrainingSchemeVo> schemes) {
@@ -133,6 +183,7 @@ public class CourseMajorSelectionService {
     public void resolveNames(List<Course> courses) {
         LinkedHashSet<Long> ids = new LinkedHashSet<>();
         for (Course course : courses) {
+            if (course.getDirectionId() != null) ids.add(course.getDirectionId());
             ids.addAll(directionIds(course));
             if (course.getSourceId() != null && course.getInvocationSubMajorIds() != null) ids.addAll(course.getInvocationSubMajorIds());
             if (course.getMajorIds() != null) ids.addAll(course.getMajorIds());
@@ -146,6 +197,7 @@ public class CourseMajorSelectionService {
     }
 
     public static void applyNames(Course course, Map<Long, String> names) {
+        if (course.getDirectionId() != null) course.setDirectionName(names.get(course.getDirectionId()));
         course.setSubMajorNames(directionIds(course).stream().map(names::get).filter(Objects::nonNull)
                 .collect(Collectors.toList()));
         if ((isMultiple(course) || course.getSourceId() != null) && course.getSubMajorIds() != null) course.setSubMajorName(String.join("、", course.getSubMajorNames()));

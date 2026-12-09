@@ -149,4 +149,5 @@ public interface TrainingSchemeMapper {
     List<TrainingSchemeVo> selectTrainingSchemeVoByIds(@Param("trainingSchemeIds")List<Long> trainingSchemeIds, @Param("order") String order, @Param("databaseProp")String databaseProp);
 
     List<TrainingSchemeCourseVo> selectTrainingSchemeCoursesByIdAndsubMajorId(@Param("id") Long id, @Param("subMajorId") Long subMajorId);
+    List<TrainingSchemeCourseVo> selectTrainingSchemeCoursesByDirection(@Param("id") Long id, @Param("subMajorId") Long subMajorId, @Param("directionId") Long directionId);
 }

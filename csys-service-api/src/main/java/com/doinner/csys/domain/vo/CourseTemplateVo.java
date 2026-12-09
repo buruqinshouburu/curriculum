@@ -13,6 +13,10 @@ public class CourseTemplateVo {
     private Long majorId;
 
     private Long subMajorId;
+    private Long directionId;
+
+    public Long getDirectionId() { return directionId; }
+    public void setDirectionId(Long directionId) { this.directionId = directionId; }
 
     private Long categoryId;
 

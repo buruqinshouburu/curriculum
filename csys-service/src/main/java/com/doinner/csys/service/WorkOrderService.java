@@ -207,6 +207,11 @@ public class WorkOrderService {
         return Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM t_csys_work_order WHERE creator_id=? AND reply_version>read_version", Long.class, userId()));
     }
 
+    public long pendingCount() {
+        userId();
+        return Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM t_csys_work_order WHERE reply_version=0", Long.class));
+    }
+
     public void read(long id, long version) {
         long user = userId();
         Map<String, Object> row = require(id, false);
