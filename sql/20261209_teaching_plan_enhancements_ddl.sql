@@ -1,53 +1,39 @@
--- 教学计划优化 DDL（#41 多选支撑课程目标、#43 课程目标共用毕业要求与权重分组）
--- 可重复执行：先检查 information_schema 再执行 ALTER TABLE，不改写历史数据。
-
+-- 教学计划优化增量 DDL：课程目标共用毕业要求分组、多选支撑课程目标与教学环节多选列宽扩展。
+-- 发布前在目标业务库执行；采用 information_schema + PREPARE 幂等写法，可重复执行，不改写历史数据。
 SET @schema_name = DATABASE();
 
--- 1. t_csys_teaching_plan_objective 新增共用分组标识 group_key（#43）
 SET @ddl = IF(
-    EXISTS (
-        SELECT 1 FROM information_schema.columns
-        WHERE table_schema = @schema_name
-          AND table_name = 't_csys_teaching_plan_objective'
-          AND column_name = 'group_key'
-    ),
+    EXISTS (SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = @schema_name AND TABLE_NAME = 't_csys_teaching_plan_objective'
+              AND COLUMN_NAME = 'group_key'),
     'SELECT 1',
-    'ALTER TABLE t_csys_teaching_plan_objective ADD COLUMN group_key VARCHAR(64) NULL COMMENT ''共用毕业要求与权重分组标识'' AFTER weight'
+    'ALTER TABLE t_csys_teaching_plan_objective ADD COLUMN group_key VARCHAR(64) NULL DEFAULT NULL COMMENT ''共用毕业要求与权重分组标识'''
 );
-PREPARE stmt FROM @ddl;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
+PREPARE tp_enhancements_stmt FROM @ddl;
+EXECUTE tp_enhancements_stmt;
+DEALLOCATE PREPARE tp_enhancements_stmt;
 
--- 2. t_csys_teaching_plan_objective 增加分组查询索引
 SET @ddl = IF(
-    EXISTS (
-        SELECT 1 FROM information_schema.statistics
-        WHERE table_schema = @schema_name
-          AND table_name = 't_csys_teaching_plan_objective'
-          AND index_name = 'idx_tp_obj_group_key'
-    ),
+    EXISTS (SELECT 1 FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = @schema_name AND TABLE_NAME = 't_csys_teaching_plan_objective'
+              AND INDEX_NAME = 'idx_tp_obj_group_key'),
     'SELECT 1',
     'ALTER TABLE t_csys_teaching_plan_objective ADD INDEX idx_tp_obj_group_key (plan_id, scheme_id, group_key)'
 );
-PREPARE stmt FROM @ddl;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
+PREPARE tp_enhancements_stmt FROM @ddl;
+EXECUTE tp_enhancements_stmt;
+DEALLOCATE PREPARE tp_enhancements_stmt;
 
--- 3. t_csys_teaching_plan_target_design 新增多选支撑课程目标ID数组 objective_ids（#41）
 SET @ddl = IF(
-    EXISTS (
-        SELECT 1 FROM information_schema.columns
-        WHERE table_schema = @schema_name
-          AND table_name = 't_csys_teaching_plan_target_design'
-          AND column_name = 'objective_ids'
-    ),
+    EXISTS (SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = @schema_name AND TABLE_NAME = 't_csys_teaching_plan_target_design'
+              AND COLUMN_NAME = 'objective_ids'),
     'SELECT 1',
-    'ALTER TABLE t_csys_teaching_plan_target_design ADD COLUMN objective_ids VARCHAR(1000) NULL COMMENT ''多选支撑课程目标ID数组(JSON，如[1,2])'' AFTER objective_id'
+    'ALTER TABLE t_csys_teaching_plan_target_design ADD COLUMN objective_ids VARCHAR(1000) NULL DEFAULT NULL COMMENT ''多选支撑课程目标ID数组(JSON)'''
 );
-PREPARE stmt FROM @ddl;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
+PREPARE tp_enhancements_stmt FROM @ddl;
+EXECUTE tp_enhancements_stmt;
+DEALLOCATE PREPARE tp_enhancements_stmt;
 
--- 4. t_csys_teaching_plan_target_design 放宽 teaching_link 列宽至 500 以支持教学环节多选（#41，与教法/学法一致）
-ALTER TABLE `t_csys_teaching_plan_target_design`
-    MODIFY COLUMN `teaching_link` VARCHAR(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '教学环节（多选，顿号拼接）';
+ALTER TABLE t_csys_teaching_plan_target_design
+    MODIFY COLUMN teaching_link VARCHAR(500) NULL DEFAULT NULL COMMENT '教学环节(多选，顿号拼接)';
