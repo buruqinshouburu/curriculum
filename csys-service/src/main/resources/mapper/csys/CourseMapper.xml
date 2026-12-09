@@ -411,6 +411,15 @@
                    WHERE (selected_course.id = c.id OR selected_course.source_id = c.id)
                ) AS quote_education_level
         from t_csys_course c
+        <if test="semesterSchedule != null and semesterSchedule != ''">
+            left join (
+                select course_id,
+                       max(case when semester_Schedule = #{semesterSchedule} then 1 else 0 end) as has_match
+                from t_csys_course_ref_schedule
+                where course_id is not null
+                group by course_id
+            ) cs_filter on cs_filter.course_id = c.id
+        </if>
         <where>
             c.sysflag = 0
             <if test="excludedIds != null and excludedIds.size() > 0">
@@ -520,18 +529,8 @@
             </if>
             <if test="semesterSchedule != null and semesterSchedule != ''">
                 and (
-                    exists (
-                        select 1 from t_csys_course_ref_schedule cs_filter
-                        where cs_filter.course_id = c.id
-                          and cs_filter.semester_schedule = #{semesterSchedule}
-                    )
-                    or (
-                        not exists (
-                            select 1 from t_csys_course_ref_schedule cs_any
-                            where cs_any.course_id = c.id
-                        )
-                        and c.semester_Schedule = #{semesterSchedule}
-                    )
+                    cs_filter.has_match = 1
+                    or (cs_filter.course_id is null and c.semester_Schedule = #{semesterSchedule})
                 )
             </if>
             <if test="openYear != null">
@@ -1750,6 +1749,15 @@
 
     <select id="selectCourseAndRelevanceList" parameterType="com.doinner.csys.domain.Course" resultMap="CourseAndRelevanceResult">
         <include refid="selectCourseAndRelevanceVo"/>
+        <if test="semesterSchedule != null and semesterSchedule != ''">
+            left join (
+                select course_id,
+                       max(case when semester_Schedule = #{semesterSchedule} then 1 else 0 end) as has_match
+                from t_csys_course_ref_schedule
+                where course_id is not null
+                group by course_id
+            ) cs_filter on cs_filter.course_id = tc.id
+        </if>
         <where>
             tc.sysflag = 0
             <if test="id != null">
@@ -1858,18 +1866,8 @@
             </if>
             <if test="semesterSchedule != null and semesterSchedule != ''">
                 and (
-                    exists (
-                        select 1 from t_csys_course_ref_schedule cs_filter
-                        where cs_filter.course_id = tc.id
-                          and cs_filter.semester_schedule = #{semesterSchedule}
-                    )
-                    or (
-                        not exists (
-                            select 1 from t_csys_course_ref_schedule cs_any
-                            where cs_any.course_id = tc.id
-                        )
-                        and tc.semester_Schedule = #{semesterSchedule}
-                    )
+                    cs_filter.has_match = 1
+                    or (cs_filter.course_id is null and tc.semester_Schedule = #{semesterSchedule})
                 )
             </if>
             <if test="springAutumn != null">
@@ -2641,6 +2639,15 @@
         left join t_csys_course_ref_schedule s
         on c.id = s.course_id
         inner join t_csys_training_scheme_ref_course schemeRefCourse on c.id = schemeRefCourse.course_id
+        <if test="semesterSchedule != null and semesterSchedule != ''">
+            left join (
+                select course_id,
+                       max(case when semester_Schedule = #{semesterSchedule} then 1 else 0 end) as has_match
+                from t_csys_course_ref_schedule
+                where course_id is not null
+                group by course_id
+            ) cs_filter on cs_filter.course_id = c.id
+        </if>
         <where>
             c.sysflag = 0
             <include refid="activeSchemeDirectionFilter">
@@ -2747,18 +2754,8 @@
             </if>
             <if test="semesterSchedule != null and semesterSchedule != ''">
                 and (
-                    exists (
-                        select 1 from t_csys_course_ref_schedule cs_filter
-                        where cs_filter.course_id = c.id
-                          and cs_filter.semester_schedule = #{semesterSchedule}
-                    )
-                    or (
-                        not exists (
-                            select 1 from t_csys_course_ref_schedule cs_any
-                            where cs_any.course_id = c.id
-                        )
-                        and c.semester_Schedule = #{semesterSchedule}
-                    )
+                    cs_filter.has_match = 1
+                    or (cs_filter.course_id is null and c.semester_Schedule = #{semesterSchedule})
                 )
             </if>
             <if test="openYear != null">
