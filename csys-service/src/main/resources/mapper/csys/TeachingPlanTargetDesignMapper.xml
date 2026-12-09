@@ -8,6 +8,7 @@
         <result column="scheme_id" property="schemeId" jdbcType="BIGINT"/>
         <result column="design_type_code" property="designTypeCode" jdbcType="VARCHAR"/>
         <result column="objective_id" property="objectiveId" jdbcType="BIGINT"/>
+        <result column="objective_ids" property="objectiveIds" jdbcType="VARCHAR"/>
         <result column="objective_text" property="objectiveText" jdbcType="LONGVARCHAR"/>
         <result column="knowledge_unit_id" property="knowledgeUnitId" jdbcType="BIGINT"/>
         <result column="knowledge_unit_name" property="knowledgeUnitName" jdbcType="VARCHAR"/>
@@ -32,7 +33,7 @@
     </resultMap>
 
     <sql id="Base_Column_List">
-        id, plan_id, scheme_id, design_type_code, objective_id, objective_text,
+        id, plan_id, scheme_id, design_type_code, objective_id, objective_ids, objective_text,
         knowledge_unit_id, knowledge_unit_name, knowledge_point_id, knowledge_point_name, knowledge_points,
         observation_point, content_ids, content_text, teaching_link,
         teaching_method, learning_method, hours, teaching_design, sort,
@@ -41,7 +42,7 @@
 
     <insert id="insertBatch" parameterType="java.util.List">
         INSERT INTO t_csys_teaching_plan_target_design (
-            plan_id, scheme_id, design_type_code, objective_id, objective_text,
+            plan_id, scheme_id, design_type_code, objective_id, objective_ids, objective_text,
             knowledge_unit_id, knowledge_unit_name, knowledge_point_id, knowledge_point_name, knowledge_points,
             observation_point, content_ids, content_text, teaching_link,
             teaching_method, learning_method, hours, teaching_design, sort,
@@ -49,7 +50,7 @@
         ) VALUES
         <foreach collection="list" item="item" separator=",">
             (
-                #{item.planId}, #{item.schemeId}, #{item.designTypeCode}, #{item.objectiveId}, #{item.objectiveText},
+                #{item.planId}, #{item.schemeId}, #{item.designTypeCode}, #{item.objectiveId}, #{item.objectiveIds}, #{item.objectiveText},
                 #{item.knowledgeUnitId}, #{item.knowledgeUnitName}, #{item.knowledgePointId},
                 #{item.knowledgePointName}, #{item.knowledgePointsJson}, #{item.observationPoint}, #{item.contentIds}, #{item.contentText},
                 #{item.teachingLink}, #{item.teachingMethod}, #{item.learningMethod}, #{item.hours},
@@ -90,6 +91,7 @@
             <if test="schemeId != null">scheme_id,</if>
             <if test="designTypeCode != null">design_type_code,</if>
             <if test="objectiveId != null">objective_id,</if>
+            <if test="objectiveIds != null">objective_ids,</if>
             <if test="objectiveText != null">objective_text,</if>
             <if test="knowledgeUnitId != null">knowledge_unit_id,</if>
             <if test="knowledgeUnitName != null">knowledge_unit_name,</if>
@@ -117,6 +119,7 @@
             <if test="schemeId != null">#{schemeId},</if>
             <if test="designTypeCode != null">#{designTypeCode},</if>
             <if test="objectiveId != null">#{objectiveId},</if>
+            <if test="objectiveIds != null">#{objectiveIds},</if>
             <if test="objectiveText != null">#{objectiveText},</if>
             <if test="knowledgeUnitId != null">#{knowledgeUnitId},</if>
             <if test="knowledgeUnitName != null">#{knowledgeUnitName},</if>
@@ -147,8 +150,9 @@
             <if test="planId != null">plan_id = #{planId},</if>
             <if test="schemeId != null">scheme_id = #{schemeId},</if>
             <if test="designTypeCode != null">design_type_code = #{designTypeCode},</if>
-            <if test="objectiveId != null">objective_id = #{objectiveId},</if>
-            <if test="objectiveText != null">objective_text = #{objectiveText},</if>
+            <if test="objectiveIdSpecified">objective_id = #{objectiveId,jdbcType=BIGINT},</if>
+            <if test="objectiveIdsSpecified">objective_ids = #{objectiveIds,jdbcType=VARCHAR},</if>
+            <if test="objectiveTextSpecified">objective_text = #{objectiveText,jdbcType=LONGVARCHAR},</if>
             <if test="knowledgeUnitId != null">knowledge_unit_id = #{knowledgeUnitId},</if>
             <if test="knowledgeUnitName != null">knowledge_unit_name = #{knowledgeUnitName},</if>
             <if test="knowledgePointId != null">knowledge_point_id = #{knowledgePointId},</if>
@@ -157,7 +161,7 @@
             <if test="observationPoint != null">observation_point = #{observationPoint},</if>
             <if test="contentIds != null">content_ids = #{contentIds},</if>
             <if test="contentText != null">content_text = #{contentText},</if>
-            <if test="teachingLink != null">teaching_link = #{teachingLink},</if>
+            <if test="teachingLinkSpecified">teaching_link = #{teachingLink,jdbcType=VARCHAR},</if>
             <if test="teachingMethodSpecified">teaching_method = #{teachingMethod,jdbcType=VARCHAR},</if>
             <if test="learningMethodSpecified">learning_method = #{learningMethod,jdbcType=VARCHAR},</if>
             <if test="hours != null">hours = #{hours},</if>

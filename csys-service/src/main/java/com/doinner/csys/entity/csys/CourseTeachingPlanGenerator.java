@@ -530,11 +530,26 @@ public class CourseTeachingPlanGenerator {
             if (StringUtils.isBlank(typeName)) {
                 typeName = guessTypeName(g.get(0).getObjectiveTypeCode());
             }
+            int groupStart = r;
+            String currentGroupKey = null;
             for (TeachingPlanObjective o : g) {
                 setCell(t, r, 1, o.getContent(), false);
                 markObjective(t.getRow(r).getCell(1), o.getId(), false);
-                setCell(t, r, 2, joinRefs(refMap, o.getId()), false);
+                String gk = StringUtils.trimToNull(o.getGroupKey());
+                if (gk != null && gk.equals(currentGroupKey)) {
+                    setCell(t, r, 2, "", false);
+                } else {
+                    if (currentGroupKey != null && r - 1 > groupStart) {
+                        WordUtil.mergeCellsVertical(t, 2, groupStart, r - 1);
+                    }
+                    groupStart = r;
+                    currentGroupKey = gk;
+                    setCell(t, r, 2, joinRefs(refMap, o.getId()), false);
+                }
                 r++;
+            }
+            if (currentGroupKey != null && r - 1 > groupStart) {
+                WordUtil.mergeCellsVertical(t, 2, groupStart, r - 1);
             }
             setCell(t, start, 0, typeName, true);
             if (r - 1 > start) {
@@ -744,10 +759,33 @@ public class CourseTeachingPlanGenerator {
     private String designObjectiveText(CourseTeachingPlanModel model, TeachingPlanTargetDesign design) {
         if (design == null) return "";
         if (StringUtils.isNotEmpty(design.getObjectiveText())) return design.getObjectiveText();
-        if (design.getObjectiveId() != null) {
-            for (TeachingPlanObjective objective : flattenObjectives(model)) {
-                if (objective != null && Objects.equals(objective.getId(), design.getObjectiveId())) return objective.getContent();
+        List<Long> ids = new ArrayList<>();
+        if (StringUtils.isNotBlank(design.getObjectiveIds())) {
+            for (String token : design.getObjectiveIds().replace("[", "").replace("]", "").replace("\"", "").split("[,，、;；\\s]+")) {
+                if (StringUtils.isNotBlank(token)) {
+                    try {
+                        ids.add(Long.parseLong(token.trim()));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
             }
+        }
+        if (ids.isEmpty() && design.getObjectiveId() != null) {
+            ids.add(design.getObjectiveId());
+        }
+        if (!ids.isEmpty()) {
+            Map<Long, String> byId = new HashMap<>();
+            for (TeachingPlanObjective objective : flattenObjectives(model)) {
+                if (objective != null && objective.getId() != null && StringUtils.isNotBlank(objective.getContent())) {
+                    byId.put(objective.getId(), objective.getContent().trim());
+                }
+            }
+            List<String> matched = new ArrayList<>();
+            for (Long id : ids) {
+                String content = byId.get(id);
+                if (StringUtils.isNotBlank(content)) matched.add(content);
+            }
+            if (!matched.isEmpty()) return String.join("；", matched);
         }
         return "";
     }

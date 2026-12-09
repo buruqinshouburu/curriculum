@@ -167,6 +167,49 @@ class SourceCourseScheduleSyncTest {
         verify(courses).updateCourse(argThat(c -> Long.valueOf(11).equals(c.getId()) && Double.valueOf(28).equals(c.getHours())));
     }
 
+    @Test
+    void syncInvokedSchedulesFalseSkipsInvokedCourseScheduleSync() {
+        List<Map<String, Object>> invokedDetailsBefore = jdbc.queryForList(
+                "SELECT * FROM t_csys_course_ref_schedule WHERE course_id <> 1 ORDER BY id");
+        List<Map<String, Object>> schemeSchedulesBefore = jdbc.queryForList(
+                "SELECT * FROM t_csys_training_scheme_course_schedule ORDER BY id");
+        CourseVo request = request("1");
+        request.setSyncInvokedSchedules(false);
+        request.setAcademicTermsNumber(2);
+        request.setCourseScheduleList(Arrays.asList(schedule("2", "5", 16, 8), schedule("2", "3", 4, 0)));
+
+        service.updateCourse(request);
+
+        assertEquals(Arrays.asList("2", "2"), jdbc.queryForList(
+                "SELECT semester_schedule FROM t_csys_course_ref_schedule WHERE course_id=1 ORDER BY id", String.class));
+        assertEquals(invokedDetailsBefore, jdbc.queryForList(
+                "SELECT * FROM t_csys_course_ref_schedule WHERE course_id <> 1 ORDER BY id"));
+        assertEquals(schemeSchedulesBefore, jdbc.queryForList(
+                "SELECT * FROM t_csys_training_scheme_course_schedule ORDER BY id"));
+        verify(courses, never()).selectCourseBySourceId(anyLong());
+        verify(courses).updateInvokeCourse(argThat(c -> c.getAcademicTermsNumber() == null));
+    }
+
+    @Test
+    void syncInvokedSchedulesFalseSkipsFourYearPracticalInvokedSync() {
+        practicalSource();
+        List<Map<String, Object>> invokedDetailsBefore = jdbc.queryForList(
+                "SELECT * FROM t_csys_course_ref_schedule WHERE course_id <> 1 ORDER BY id");
+        List<Map<String, Object>> schemeSchedulesBefore = jdbc.queryForList(
+                "SELECT * FROM t_csys_training_scheme_course_schedule ORDER BY id");
+        CourseVo request = request("2");
+        request.setSyncInvokedSchedules(false);
+        request.setCourseScheduleList(Collections.singletonList(schedule("6", "1", null, null)));
+
+        service.updateCourse(request);
+
+        assertEquals(invokedDetailsBefore, jdbc.queryForList(
+                "SELECT * FROM t_csys_course_ref_schedule WHERE course_id <> 1 ORDER BY id"));
+        assertEquals(schemeSchedulesBefore, jdbc.queryForList(
+                "SELECT * FROM t_csys_training_scheme_course_schedule ORDER BY id"));
+        verify(courses, never()).selectCourseBySourceId(anyLong());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"1", "3"})
     void hoursOverwritePreservesEachInvokedChildModule(String sourceType) {

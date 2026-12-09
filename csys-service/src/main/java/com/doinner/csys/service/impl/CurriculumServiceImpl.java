@@ -1185,9 +1185,13 @@ public class CurriculumServiceImpl implements CurriculumService {
 
         //查看版本（**）+培训层次(*)+开课单位(**)是否有修改 修改的话更新课程编号
         updateCourseCode(dbCourse,course);
+        boolean syncInvokedSchedules = !Boolean.FALSE.equals(course.getSyncInvokedSchedules());
         // 保留既有传播内容，源库计分规则不追溯重算已调用课程。
         CourseVo invokedUpdate = new CourseVo();
         BeanUtils.copyProperties(course, invokedUpdate);
+        if (!syncInvokedSchedules) {
+            invokedUpdate.setAcademicTermsNumber(null);
+        }
         CourseCreditRules.normalize(course, dbCourse);
         updateInvokeCourse(invokedUpdate);
         TrainingSchemeRefCourse query = new TrainingSchemeRefCourse();
@@ -1206,13 +1210,13 @@ public class CurriculumServiceImpl implements CurriculumService {
             courseScheduleMapper.delete(course.getId());
             insertCourseSchedule(course.getId(), course.getCourseScheduleList());
             String scheduleType = course.getType() != null ? course.getType() : dbCourse.getType();
-            if (dbCourse.getSourceId() == null && ("1".equals(scheduleType) || "3".equals(scheduleType))) {
+            if (syncInvokedSchedules && dbCourse.getSourceId() == null && ("1".equals(scheduleType) || "3".equals(scheduleType))) {
                 overwriteInvokedCourseSchedules(course, dbCourse);
             }
             if (course.getCourseScheduleList().stream()
                     .anyMatch(row -> "6".equals(row.getSemesterSchedule()))) {
                 moveConfiguredSchedulesToFinalTerm(course.getId());
-                if (dbCourse.getSourceId() == null && ("2".equals(scheduleType) || "4".equals(scheduleType))) {
+                if (syncInvokedSchedules && dbCourse.getSourceId() == null && ("2".equals(scheduleType) || "4".equals(scheduleType))) {
                     for (Course invoked : courseMapper.selectCourseBySourceId(course.getId())) {
                         if (scheduleType.equals(invoked.getType())) {
                             normalizeFourYearPracticalDetails(invoked.getId());

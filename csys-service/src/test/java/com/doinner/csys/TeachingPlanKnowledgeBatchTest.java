@@ -48,7 +48,7 @@ class TeachingPlanKnowledgeBatchTest {
         jdbc = new JdbcTemplate(db);
         jdbc.execute("CREATE TABLE t_csys_teaching_plan_target_design (id BIGINT AUTO_INCREMENT PRIMARY KEY,"
                 + "plan_id BIGINT, scheme_id BIGINT, design_type_code VARCHAR(10), objective_id BIGINT,"
-                + "objective_text VARCHAR(100), knowledge_unit_id BIGINT, knowledge_unit_name VARCHAR(100),"
+                + "objective_ids VARCHAR(1000), objective_text VARCHAR(100), knowledge_unit_id BIGINT, knowledge_unit_name VARCHAR(100),"
                 + "knowledge_point_id BIGINT, knowledge_point_name VARCHAR(100), knowledge_points CLOB,"
                 + "observation_point CLOB, content_ids CLOB, content_text CLOB, teaching_link VARCHAR(100),"
                 + "teaching_method VARCHAR(255), learning_method VARCHAR(255), hours DECIMAL(10,1) CHECK(hours>=0),"
@@ -59,7 +59,8 @@ class TeachingPlanKnowledgeBatchTest {
         jdbc.update("UPDATE t_csys_teaching_plan_target_design SET knowledge_points=? WHERE id=101",
                 "[{\"knowledgePointId\":11},{\"knowledgePointId\":12}]");
         Configuration config = new Configuration(new Environment("batch", new SpringManagedTransactionFactory(), db));
-        try (InputStream xml = Files.newInputStream(Paths.get("csys-service/src/main/resources/mapper/csys/TeachingPlanTargetDesignMapper.xml"))) {
+        try (InputStream xml = getClass().getResourceAsStream("/mapper/csys/TeachingPlanTargetDesignMapper.xml")) {
+            assertNotNull(xml);
             new XMLMapperBuilder(xml, config, "TeachingPlanTargetDesignMapper.xml", config.getSqlFragments()).parse();
         }
         TeachingPlanModuleServiceImpl target = new TeachingPlanModuleServiceImpl();

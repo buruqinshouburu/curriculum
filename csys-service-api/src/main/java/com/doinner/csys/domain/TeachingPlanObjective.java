@@ -51,6 +51,10 @@ public class TeachingPlanObjective extends AbstractDoinnerLogicalDelBaseEntity {
     /** 课程目标权重，普通课程目标权重合计必须为 1 */
     private java.math.BigDecimal weight;
 
+    /** 共用毕业要求观测点与权重的分组标识；非空且相同时表示同组共用，合计权重只计一次 */
+    private String groupKey;
+    private boolean groupKeySpecified;
+
     /**
      * 排序
      */
@@ -126,6 +130,20 @@ public class TeachingPlanObjective extends AbstractDoinnerLogicalDelBaseEntity {
 
     public void setWeight(java.math.BigDecimal weight) {
         this.weight = weight;
+    }
+
+    public String getGroupKey() {
+        return groupKey;
+    }
+
+    public void setGroupKey(String groupKey) {
+        this.groupKey = groupKey;
+        this.groupKeySpecified = true;
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isGroupKeySpecified() {
+        return groupKeySpecified;
     }
 
     public Integer getSort() {

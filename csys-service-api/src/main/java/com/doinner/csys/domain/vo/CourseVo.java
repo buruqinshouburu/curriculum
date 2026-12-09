@@ -17,6 +17,13 @@ public class CourseVo extends Course {
 
     public void setInvocationNodeOnly(Boolean invocationNodeOnly) { this.invocationNodeOnly = invocationNodeOnly; }
 
+    /** 编辑源课程时是否同步修改被引用课程的学期安排；未传默认 true 以兼容既有调用。 */
+    private Boolean syncInvokedSchedules;
+
+    public Boolean getSyncInvokedSchedules() { return syncInvokedSchedules; }
+
+    public void setSyncInvokedSchedules(Boolean syncInvokedSchedules) { this.syncInvokedSchedules = syncInvokedSchedules; }
+
     private List<Long> excludedIds;
 
     public List<Long> getExcludedIds() {

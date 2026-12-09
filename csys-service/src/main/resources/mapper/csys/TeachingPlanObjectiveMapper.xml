@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.doinner.csys.dao.TeachingPlanObjectiveMapper">
 
@@ -12,6 +12,7 @@
         <result column="content" property="content" jdbcType="LONGVARCHAR"/>
         <result column="source_mode" property="sourceMode" jdbcType="TINYINT"/>
         <result column="weight" property="weight" jdbcType="DECIMAL"/>
+        <result column="group_key" property="groupKey" jdbcType="VARCHAR"/>
         <result column="sort" property="sort" jdbcType="INTEGER"/>
         <result column="creator" property="creator" jdbcType="VARCHAR"/>
         <result column="create_time" property="createTime" jdbcType="TIMESTAMP"/>
@@ -22,19 +23,19 @@
     </resultMap>
 
     <sql id="Base_Column_List">
-        id, plan_id, scheme_id, major_id, objective_type_code, objective_type_name, content, source_mode, weight, sort,
+        id, plan_id, scheme_id, major_id, objective_type_code, objective_type_name, content, source_mode, weight, group_key, sort,
         creator, create_time, last_modifier, last_modified_time, remark, sysflag
     </sql>
 
     <insert id="insertBatch" parameterType="java.util.List">
         INSERT INTO t_csys_teaching_plan_objective (
-            plan_id, scheme_id, major_id, objective_type_code, objective_type_name, content, source_mode, weight, sort,
+            plan_id, scheme_id, major_id, objective_type_code, objective_type_name, content, source_mode, weight, group_key, sort,
             creator, create_time, last_modifier, last_modified_time, remark, sysflag
         ) VALUES
         <foreach collection="list" item="item" separator=",">
             (
                 #{item.planId}, #{item.schemeId}, #{item.majorId}, #{item.objectiveTypeCode}, #{item.objectiveTypeName},
-                #{item.content}, #{item.sourceMode}, #{item.weight}, #{item.sort}, #{item.creator}, #{item.createTime},
+                #{item.content}, #{item.sourceMode}, #{item.weight}, #{item.groupKey}, #{item.sort}, #{item.creator}, #{item.createTime},
                 #{item.lastModifier}, #{item.lastModifiedTime}, #{item.remark}, #{item.sysflag}
             )
         </foreach>
@@ -113,6 +114,7 @@
             <if test="content != null">content,</if>
             <if test="sourceMode != null">source_mode,</if>
             <if test="weight != null">weight,</if>
+            <if test="groupKey != null">group_key,</if>
             <if test="sort != null">sort,</if>
             <if test="creator != null">creator,</if>
             <if test="createTime != null">create_time,</if>
@@ -130,6 +132,7 @@
             <if test="content != null">#{content},</if>
             <if test="sourceMode != null">#{sourceMode},</if>
             <if test="weight != null">#{weight},</if>
+            <if test="groupKey != null">#{groupKey},</if>
             <if test="sort != null">#{sort},</if>
             <if test="creator != null">#{creator},</if>
             <if test="createTime != null">#{createTime},</if>
@@ -151,6 +154,7 @@
             <if test="content != null">content = #{content},</if>
             <if test="sourceMode != null">source_mode = #{sourceMode},</if>
             <if test="weight != null">weight = #{weight},</if>
+            <if test="groupKeySpecified">group_key = #{groupKey,jdbcType=VARCHAR},</if>
             <if test="sort != null">sort = #{sort},</if>
             <if test="lastModifier != null">last_modifier = #{lastModifier},</if>
             <if test="lastModifiedTime != null">last_modified_time = #{lastModifiedTime},</if>

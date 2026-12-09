@@ -518,8 +518,21 @@
             <if test="courseModuleChildren != null">
                 and c.course_Module_Children = #{courseModuleChildren}
             </if>
-            <if test="semesterSchedule != null">
-                and c.semester_Schedule = #{semesterSchedule}
+            <if test="semesterSchedule != null and semesterSchedule != ''">
+                and (
+                    exists (
+                        select 1 from t_csys_course_ref_schedule cs_filter
+                        where cs_filter.course_id = c.id
+                          and cs_filter.semester_schedule = #{semesterSchedule}
+                    )
+                    or (
+                        not exists (
+                            select 1 from t_csys_course_ref_schedule cs_any
+                            where cs_any.course_id = c.id
+                        )
+                        and c.semester_Schedule = #{semesterSchedule}
+                    )
+                )
             </if>
             <if test="openYear != null">
                 and c.open_Year = #{openYear}
@@ -1843,8 +1856,21 @@
             <if test="courseModuleChildren != null">
                 and tc.course_Module_Children = #{courseModuleChildren}
             </if>
-            <if test="semesterSchedule != null">
-                and tc.semester_Schedule = #{semesterSchedule}
+            <if test="semesterSchedule != null and semesterSchedule != ''">
+                and (
+                    exists (
+                        select 1 from t_csys_course_ref_schedule cs_filter
+                        where cs_filter.course_id = tc.id
+                          and cs_filter.semester_schedule = #{semesterSchedule}
+                    )
+                    or (
+                        not exists (
+                            select 1 from t_csys_course_ref_schedule cs_any
+                            where cs_any.course_id = tc.id
+                        )
+                        and tc.semester_Schedule = #{semesterSchedule}
+                    )
+                )
             </if>
             <if test="springAutumn != null">
                 and tc.spring_Autumn = #{springAutumn}
@@ -2719,8 +2745,21 @@
             <if test="courseModuleChildren != null">
                 and c.course_Module_Children = #{courseModuleChildren}
             </if>
-            <if test="semesterSchedule != null">
-                and c.semester_Schedule = #{semesterSchedule}
+            <if test="semesterSchedule != null and semesterSchedule != ''">
+                and (
+                    exists (
+                        select 1 from t_csys_course_ref_schedule cs_filter
+                        where cs_filter.course_id = c.id
+                          and cs_filter.semester_schedule = #{semesterSchedule}
+                    )
+                    or (
+                        not exists (
+                            select 1 from t_csys_course_ref_schedule cs_any
+                            where cs_any.course_id = c.id
+                        )
+                        and c.semester_Schedule = #{semesterSchedule}
+                    )
+                )
             </if>
             <if test="openYear != null">
                 and c.open_Year = #{openYear}

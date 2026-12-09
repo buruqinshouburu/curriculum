@@ -10,4 +10,5 @@ public interface TeachingPlanObjectiveAssessmentMapper {
     List<TeachingPlanObjectiveAssessment> selectByPlanAndScheme(@Param("planId") Long planId, @Param("schemeId") Long schemeId);
     int deleteByPlanAndScheme(@Param("planId") Long planId, @Param("schemeId") Long schemeId);
     int deleteByPlanId(@Param("planId") Long planId);
+    int deleteByObjectiveIds(@Param("planId") Long planId, @Param("objectiveIds") List<Long> objectiveIds);
 }

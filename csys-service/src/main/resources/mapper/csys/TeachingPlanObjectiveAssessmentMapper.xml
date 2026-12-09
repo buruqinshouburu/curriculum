@@ -48,4 +48,13 @@
         UPDATE t_csys_teaching_plan_objective_assessment SET sysflag = 2
         WHERE plan_id = #{planId}
     </update>
+    <update id="deleteByObjectiveIds">
+        UPDATE t_csys_teaching_plan_objective_assessment SET sysflag = 2
+        WHERE plan_id = #{planId}
+          AND sysflag = 0
+          AND objective_id IN
+          <foreach collection="objectiveIds" item="oid" open="(" separator="," close=")">
+              #{oid}
+          </foreach>
+    </update>
 </mapper>

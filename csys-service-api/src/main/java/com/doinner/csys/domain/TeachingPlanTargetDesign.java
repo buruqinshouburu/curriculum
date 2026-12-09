@@ -26,13 +26,15 @@ public class TeachingPlanTargetDesign extends AbstractDoinnerLogicalDelBaseEntit
     /** 设计类型字典编码：知识目标 / 能力目标 / 素质目标 */
     private String designTypeCode;
     /**
-     * 对应教学计划目标ID（可选，兼容旧数据）。
-     * 新流程优先写 {@link #objectiveText}。
+     * 对应教学计划目标ID（兼容单选/旧数据，多选时回填首项）。
      */
     private Long objectiveId;
     /**
-     * 支撑的课程目标文本（知识/能力/素质目标内容）。
-     * 前端从目标选项接口取 content 后直接写入，同名合并后的字符串。
+     * 多选支撑课程目标ID数组（JSON 字符串，如 "[101,102]"）。
+     */
+    private String objectiveIds;
+    /**
+     * 支撑的课程目标文本（知识/能力/素质目标内容，多选时以顿号/分号拼接）。
      */
     private String objectiveText;
     /** 知识单元ID（兼容：单知识点或 knowledgePoints 首项回填） */
@@ -155,6 +157,16 @@ public class TeachingPlanTargetDesign extends AbstractDoinnerLogicalDelBaseEntit
 
     public void setObjectiveId(Long objectiveId) {
         this.objectiveId = objectiveId;
+        this.objectiveIdSpecified = true;
+    }
+
+    public String getObjectiveIds() {
+        return objectiveIds;
+    }
+
+    public void setObjectiveIds(String objectiveIds) {
+        this.objectiveIds = objectiveIds;
+        this.objectiveIdsSpecified = true;
     }
 
     public String getObjectiveText() {
@@ -163,6 +175,7 @@ public class TeachingPlanTargetDesign extends AbstractDoinnerLogicalDelBaseEntit
 
     public void setObjectiveText(String objectiveText) {
         this.objectiveText = objectiveText;
+        this.objectiveTextSpecified = true;
     }
 
     public Long getKnowledgeUnitId() {
@@ -243,6 +256,7 @@ public class TeachingPlanTargetDesign extends AbstractDoinnerLogicalDelBaseEntit
 
     public void setTeachingLink(String teachingLink) {
         this.teachingLink = teachingLink;
+        this.teachingLinkSpecified = true;
     }
 
     public String getTeachingMethod() {
@@ -263,8 +277,20 @@ public class TeachingPlanTargetDesign extends AbstractDoinnerLogicalDelBaseEntit
         this.learningMethodSpecified = true;
     }
 
+    private boolean objectiveIdSpecified;
+    private boolean objectiveIdsSpecified;
+    private boolean objectiveTextSpecified;
+    private boolean teachingLinkSpecified;
     private boolean teachingMethodSpecified;
     private boolean learningMethodSpecified;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isObjectiveIdSpecified() { return objectiveIdSpecified; }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isObjectiveIdsSpecified() { return objectiveIdsSpecified; }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isObjectiveTextSpecified() { return objectiveTextSpecified; }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isTeachingLinkSpecified() { return teachingLinkSpecified; }
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isTeachingMethodSpecified() { return teachingMethodSpecified; }
     @com.fasterxml.jackson.annotation.JsonIgnore

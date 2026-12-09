@@ -106,6 +106,12 @@ public class CourseController {
         return courseService.getCourseChooseStatus(sourceCourseId);
     }
 
+    @ApiOperation("查询源课程被引用的调用课程数量")
+    @GetMapping("/invokedCount/{sourceCourseId}")
+    public DataSet<Integer> getInvokedCourseCount(@PathVariable("sourceCourseId") Long sourceCourseId) {
+        return DataSet.success(courseService.getInvokedCourseCount(sourceCourseId));
+    }
+
     @ApiOperation("刷新历史6/7学年排课数据(转 t_csys_course_ref_schedule 多行格式)")
     @PostMapping("/refreshLegacySchedule")
     public DataSet<Map<String, Object>> refreshLegacySchedule() {

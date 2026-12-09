@@ -405,6 +405,15 @@ public class CourseServiceImpl implements CourseService {
         return ObjectUtils.isEmpty(models) ? null : models.get(0);
     }
 
+    @Override
+    public int getInvokedCourseCount(Long sourceCourseId) {
+        if (sourceCourseId == null) {
+            return 0;
+        }
+        List<Course> copies = courseMapper.selectCourseBySourceId(sourceCourseId);
+        return ObjectUtils.isEmpty(copies) ? 0 : copies.size();
+    }
+
     @NotNull
     private Course copyCourse(TrainingSchemeVo trainingSchemeVo, Course c, CourseTemplateVo courseTemplateVo) {
         courseTemplateVo = invocationTarget(courseTemplateVo, trainingSchemeVo, c);

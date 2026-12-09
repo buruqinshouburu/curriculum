@@ -366,6 +366,24 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         return isPublicFoundationCourse(plan.getSourceCourseId());
     }
 
+    /** 源课程是否为任选课程（course_attr = '3'） */
+    private boolean isElectiveCourse(Long sourceCourseId) {
+        if (sourceCourseId == null) {
+            return false;
+        }
+        CourseVo course = courseMapper.selectCourseById(sourceCourseId);
+        return course != null && "3".equals(StringUtils.trimToNull(course.getCourseAttr()));
+    }
+
+    /** 教学计划对应源课是否为任选课程（course_attr = '3'） */
+    private boolean isElectivePlan(Long planId) {
+        if (planId == null) {
+            return false;
+        }
+        TeachingPlan plan = teachingPlanMapper.selectById(planId);
+        return plan != null && isElectiveCourse(plan.getSourceCourseId());
+    }
+
     /** 教学计划对应源课（type2）是否属通识通用课目模块 */
     private boolean isGeneralSubjectPlan(Long planId) {
         if (planId == null) {
@@ -380,8 +398,8 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
 
     @Override
     public List<TeachingPlanObjective> listObjective(Long planId, Long schemeId) {
-        boolean onlyNull = isPublicFoundationPlan(planId);
-        // 公共基础：忽略入参 schemeId，只取 scheme_id IS NULL 单组
+        boolean onlyNull = isPublicFoundationPlan(planId) || (schemeId == null && isElectivePlan(planId));
+        // 公共基础及未关联方案的任选课程：只取 scheme_id IS NULL 单组
         return teachingPlanObjectiveMapper.selectByPlanAndScheme(
                 planId, onlyNull ? null : schemeId, onlyNull);
     }
@@ -531,13 +549,17 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         }
         List<TeachingPlanObjectiveSaveVo> rows = saveVo.getObjectives();
         boolean batchPublicFoundation = isPublicFoundationPlan(saveVo.getPlanId());
+        boolean allowNullScheme = batchPublicFoundation
+                || (saveVo.getSchemeId() == null && isElectiveCourse(plan.getSourceCourseId()));
         Long batchSchemeId = batchPublicFoundation ? null : saveVo.getSchemeId();
-        if (!batchPublicFoundation && batchSchemeId == null) {
+        if (!allowNullScheme && batchSchemeId == null) {
             throw new IllegalArgumentException("非统设课程批量保存目标必须指定培养方案");
         }
-        validateObjectiveBatchScheme(rows, batchSchemeId, batchPublicFoundation);
+        validateObjectiveBatchScheme(rows, batchSchemeId, allowNullScheme);
+        normalizeSharedObjectiveGroups(rows);
         if (plan.getPlanType() != null && plan.getPlanType() == 1 && ObjectUtils.isNotEmpty(rows)) {
             BigDecimal total = BigDecimal.ZERO;
+            Set<String> countedGroups = new HashSet<>();
             for (TeachingPlanObjectiveSaveVo row : rows) {
                 if (row == null || row.getObjective() == null || row.getObjective().getWeight() == null) {
                     throw new IllegalArgumentException("普通课程每个课程目标都必须填写权重");
@@ -545,7 +567,10 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
                 if (row.getObjective().getWeight().compareTo(BigDecimal.ZERO) < 0) {
                     throw new IllegalArgumentException("课程目标权重不能小于0");
                 }
-                total = total.add(row.getObjective().getWeight());
+                String groupKey = row.getObjective().getGroupKey();
+                if (StringUtils.isBlank(groupKey) || countedGroups.add(groupKey)) {
+                    total = total.add(row.getObjective().getWeight());
+                }
             }
             if (total.compareTo(BigDecimal.ONE) != 0) {
                 throw new IllegalArgumentException("课程目标权重合计必须等于1，当前为" + total.stripTrailingZeros().toPlainString());
@@ -553,7 +578,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         }
         Map<Long, TeachingPlanObjective> existingById = new LinkedHashMap<>();
         for (TeachingPlanObjective existing : teachingPlanObjectiveMapper.selectByPlanAndScheme(
-                saveVo.getPlanId(), batchSchemeId, batchPublicFoundation)) {
+                saveVo.getPlanId(), batchSchemeId, allowNullScheme)) {
             existingById.put(existing.getId(), existing);
         }
         if (rows == null) {
@@ -580,7 +605,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
             }
             objective.setPlanId(saveVo.getPlanId());
             objective.setSchemeId(batchSchemeId);
-            validateObjectiveForInsert(objective, batchPublicFoundation);
+            validateObjectiveForInsert(objective, allowNullScheme);
             if (row.getRefs() != null) {
                 for (TeachingPlanObjectiveRef ref : row.getRefs()) {
                     if (ref == null) {
@@ -599,10 +624,13 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
                 throw new IllegalArgumentException("毕业要求不存在: " + graduationId);
             }
         }
-        for (Long existingId : existingById.keySet()) {
+        Map<Long, TeachingPlanObjective> deletedObjectives = new LinkedHashMap<>();
+        for (Map.Entry<Long, TeachingPlanObjective> entry : existingById.entrySet()) {
+            Long existingId = entry.getKey();
             if (!submittedIds.contains(existingId)) {
                 teachingPlanObjectiveRefMapper.deleteByObjectiveId(existingId);
                 teachingPlanObjectiveMapper.deleteById(existingId);
+                deletedObjectives.put(existingId, entry.getValue());
             }
         }
         int sort = 1;
@@ -623,6 +651,9 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
                 teachingPlanObjectiveRefMapper.deleteByObjectiveId(objective.getId());
             }
             insertObjectiveRefs(objective.getId(), objective.getPlanId(), objective.getSchemeId(), row.getRefs());
+        }
+        if (!deletedObjectives.isEmpty()) {
+            cleanupDeletedObjectivesReferences(saveVo.getPlanId(), deletedObjectives);
         }
     }
 
@@ -687,11 +718,183 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
     @Transactional(rollbackFor = Exception.class)
     @CoursePermission(resource = OBJECTIVE, value = "#p0")
     public void deleteObjective(Long id) {
-        // 删目标时同步逻辑删除其支撑毕业要求，避免孤儿绑定
+        TeachingPlanObjective existing = id == null ? null : teachingPlanObjectiveMapper.selectById(id);
+        // 删目标时同步逻辑删除其支撑毕业要求，并清理 06 目标实现设计和 07 考核评价中的引用
         if (id != null) {
             teachingPlanObjectiveRefMapper.deleteByObjectiveId(id);
         }
         teachingPlanObjectiveMapper.deleteById(id);
+        if (existing != null && existing.getPlanId() != null) {
+            cleanupDeletedObjectivesReferences(existing.getPlanId(), Collections.singletonMap(existing.getId(), existing));
+        }
+    }
+
+    /**
+     * 规范化共用毕业要求与权重的分组：
+     * - groupKey 统一 trim，空串归一为 null（始终触发 groupKeySpecified 便于更新清空）
+     * - 同组内的权重必须一致，且缺失权重/支撑毕业要求时自动与同组对齐
+     */
+    private void normalizeSharedObjectiveGroups(List<TeachingPlanObjectiveSaveVo> rows) {
+        if (ObjectUtils.isEmpty(rows)) {
+            return;
+        }
+        Map<String, List<TeachingPlanObjectiveSaveVo>> byGroup = new LinkedHashMap<>();
+        for (TeachingPlanObjectiveSaveVo row : rows) {
+            if (row == null || row.getObjective() == null) {
+                continue;
+            }
+            String key = StringUtils.trimToNull(row.getObjective().getGroupKey());
+            row.getObjective().setGroupKey(key);
+            if (key != null) {
+                byGroup.computeIfAbsent(key, k -> new ArrayList<>()).add(row);
+            }
+        }
+        for (List<TeachingPlanObjectiveSaveVo> groupRows : byGroup.values()) {
+            BigDecimal sharedWeight = null;
+            List<TeachingPlanObjectiveRef> sharedRefs = null;
+            for (TeachingPlanObjectiveSaveVo row : groupRows) {
+                BigDecimal w = row.getObjective().getWeight();
+                if (w != null) {
+                    if (sharedWeight == null) {
+                        sharedWeight = w;
+                    } else if (sharedWeight.compareTo(w) != 0) {
+                        throw new IllegalArgumentException("同一共用组的课程目标权重必须一致");
+                    }
+                }
+                if (sharedRefs == null && ObjectUtils.isNotEmpty(row.getRefs())) {
+                    sharedRefs = row.getRefs();
+                }
+            }
+            for (TeachingPlanObjectiveSaveVo row : groupRows) {
+                if (sharedWeight != null && row.getObjective().getWeight() == null) {
+                    row.getObjective().setWeight(sharedWeight);
+                }
+                if (sharedRefs != null && ObjectUtils.isEmpty(row.getRefs())) {
+                    List<TeachingPlanObjectiveRef> copied = new ArrayList<>(sharedRefs.size());
+                    for (TeachingPlanObjectiveRef ref : sharedRefs) {
+                        if (ref == null) {
+                            continue;
+                        }
+                        TeachingPlanObjectiveRef copy = new TeachingPlanObjectiveRef();
+                        copy.setSchemeCourseGraduationId(ref.getSchemeCourseGraduationId());
+                        copy.setPlanId(ref.getPlanId());
+                        copy.setSchemeId(ref.getSchemeId());
+                        copy.setQuoteCourseId(ref.getQuoteCourseId());
+                        copy.setGraduationId(ref.getGraduationId());
+                        copy.setSourceGraduationId(ref.getSourceGraduationId());
+                        copy.setGraduationCode(ref.getGraduationCode());
+                        copy.setGraduationName(ref.getGraduationName());
+                        copy.setGraduationBindSource(ref.getGraduationBindSource());
+                        copy.setSupportDesc(ref.getSupportDesc());
+                        copy.setSort(ref.getSort());
+                        copied.add(copy);
+                    }
+                    row.setRefs(copied);
+                }
+            }
+        }
+    }
+
+    /**
+     * 课程目标删除后联动清理 06（教学实现设计）和 07（考核评价-课程目标达成考核）引用：
+     * - 07：逻辑删除被删课程目标对应的目标考核明细
+     * - 06：保留所有设计行（含知识点、教学内容、环节、教法、学法、学时等），仅移除被删目标的引用；
+     *       多选目标时保留其余仍有效的目标，全删空时置空 objective_id / objective_ids / objective_text。
+     */
+    private void cleanupDeletedObjectivesReferences(Long planId, Map<Long, TeachingPlanObjective> deletedObjectives) {
+        if (planId == null || ObjectUtils.isEmpty(deletedObjectives)) {
+            return;
+        }
+        List<Long> deletedIds = new ArrayList<>(deletedObjectives.keySet());
+        if (teachingPlanObjectiveAssessmentMapper != null) {
+            teachingPlanObjectiveAssessmentMapper.deleteByObjectiveIds(planId, deletedIds);
+        }
+        if (teachingPlanTargetDesignMapper == null) {
+            return;
+        }
+        List<TeachingPlanTargetDesign> designs = teachingPlanTargetDesignMapper.selectByPlanId(planId);
+        if (ObjectUtils.isEmpty(designs)) {
+            return;
+        }
+        Map<Long, String> activeContentById = new HashMap<>();
+        List<TeachingPlanObjective> remainingObjectives =
+                teachingPlanObjectiveMapper.selectByPlanAndScheme(planId, null, false);
+        if (ObjectUtils.isNotEmpty(remainingObjectives)) {
+            for (TeachingPlanObjective obj : remainingObjectives) {
+                if (obj != null && obj.getId() != null && StringUtils.isNotBlank(obj.getContent())) {
+                    activeContentById.put(obj.getId(), obj.getContent().trim());
+                }
+            }
+        }
+        Set<String> deletedContents = new HashSet<>();
+        for (TeachingPlanObjective deleted : deletedObjectives.values()) {
+            if (deleted != null && StringUtils.isNotBlank(deleted.getContent())) {
+                deletedContents.add(deleted.getContent().trim());
+            }
+        }
+        for (TeachingPlanTargetDesign design : designs) {
+            if (design == null || design.getId() == null) {
+                continue;
+            }
+            List<Long> boundIds = extractTargetDesignObjectiveIds(design);
+            boolean hasDeletedId = false;
+            for (Long oid : boundIds) {
+                if (deletedObjectives.containsKey(oid)) {
+                    hasDeletedId = true;
+                    break;
+                }
+            }
+            if (hasDeletedId) {
+                List<Long> keptIds = new ArrayList<>();
+                List<String> keptTexts = new ArrayList<>();
+                for (Long oid : boundIds) {
+                    if (!deletedObjectives.containsKey(oid)) {
+                        keptIds.add(oid);
+                        String text = activeContentById.get(oid);
+                        if (StringUtils.isNotBlank(text)) {
+                            keptTexts.add(text);
+                        }
+                    }
+                }
+                TeachingPlanTargetDesign patch = new TeachingPlanTargetDesign();
+                patch.setId(design.getId());
+                if (keptIds.isEmpty()) {
+                    patch.setObjectiveId(null);
+                    patch.setObjectiveIds(null);
+                    patch.setObjectiveText("");
+                } else {
+                    patch.setObjectiveId(keptIds.get(0));
+                    patch.setObjectiveIds(toLongListJson(keptIds));
+                    patch.setObjectiveText(String.join("；", keptTexts));
+                }
+                UserUtils.reflash(patch);
+                teachingPlanTargetDesignMapper.updateById(patch);
+            } else if (boundIds.isEmpty() && StringUtils.isNotBlank(design.getObjectiveText()) && !deletedContents.isEmpty()) {
+                String[] parts = design.getObjectiveText().split("[；;\\r\\n]+");
+                List<String> keptParts = new ArrayList<>();
+                boolean removedAny = false;
+                for (String part : parts) {
+                    String trimmed = part == null ? "" : part.trim();
+                    if (StringUtils.isBlank(trimmed)) {
+                        continue;
+                    }
+                    if (deletedContents.contains(trimmed)) {
+                        removedAny = true;
+                    } else {
+                        keptParts.add(trimmed);
+                    }
+                }
+                if (removedAny) {
+                    TeachingPlanTargetDesign patch = new TeachingPlanTargetDesign();
+                    patch.setId(design.getId());
+                    patch.setObjectiveId(null);
+                    patch.setObjectiveIds(null);
+                    patch.setObjectiveText(String.join("；", keptParts));
+                    UserUtils.reflash(patch);
+                    teachingPlanTargetDesignMapper.updateById(patch);
+                }
+            }
+        }
     }
 
     // ============ 8. 课程绑定毕业要求（候选列表） ============
@@ -2562,6 +2765,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         }
         for (TeachingPlanTargetDesign d : list) {
             fillKnowledgePointsFromJson(d);
+            fillObjectiveIdsCompatibility(d);
         }
         return list;
     }
@@ -2576,6 +2780,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
     @Transactional(rollbackFor = Exception.class)
     @CoursePermission(resource = PLAN, value = "#p0.planId")
     public Long addTargetDesign(TeachingPlanTargetDesign design) {
+        validateTargetDesignObjectives(design, design == null ? null : design.getPlanId());
         prepareTargetDesignForWrite(design);
         UserUtils.reflash(design);
         teachingPlanTargetDesignMapper.insert(design);
@@ -2586,6 +2791,16 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
     @Transactional(rollbackFor = Exception.class)
     @CoursePermission(resource = TARGET_DESIGN, value = "#p0.id", request = "#p0")
     public void updateTargetDesign(TeachingPlanTargetDesign design) {
+        if (design != null && targetDesignPermissions != null && !extractTargetDesignObjectiveIds(design).isEmpty()) {
+            Long planId = design.getPlanId();
+            if (planId == null && design.getId() != null) {
+                TeachingPlanTargetDesign existing = teachingPlanTargetDesignMapper.selectById(design.getId());
+                if (existing != null) {
+                    planId = existing.getPlanId();
+                }
+            }
+            validateTargetDesignObjectives(design, planId);
+        }
         prepareTargetDesignForWrite(design);
         UserUtils.reflash(design);
         teachingPlanTargetDesignMapper.updateById(design);
@@ -2614,7 +2829,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
                 targetDesignPermissions.validateRequest(TARGET_DESIGN, row);
             }
             targetDesignPermissions.validatePlanScope(PLAN, planId, row);
-            targetDesignPermissions.requireSamePlan(OBJECTIVE, row.getObjectiveId(), planId);
+            validateTargetDesignObjectives(row, planId);
             prepareTargetDesignForWrite(row);
         }
         List<Long> savedIds = new ArrayList<>();
@@ -2683,9 +2898,16 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         if (design == null) {
             return;
         }
-        // 教法/学法多选：统一顿号拼接并去重；历史单选值拆分后仍是自身，回写不改变原有数据
+        // 教学环节/教法/学法多选：统一顿号拼接并去重；历史单选值拆分后仍是自身，回写不改变原有数据
+        if (design.isTeachingLinkSpecified()) design.setTeachingLink(normalizeTargetDesignDict(design.getTeachingLink(), "教学环节"));
         if (design.isTeachingMethodSpecified()) design.setTeachingMethod(normalizeTargetDesignDict(design.getTeachingMethod(), "教法"));
         if (design.isLearningMethodSpecified()) design.setLearningMethod(normalizeTargetDesignDict(design.getLearningMethod(), "学法"));
+        // 多选课程目标ID归一：objectiveIds <-> objectiveId（兼容单选旧数据，首项回填 objectiveId）
+        if (design.isObjectiveIdsSpecified() || design.isObjectiveIdSpecified()) {
+            List<Long> objIds = extractTargetDesignObjectiveIds(design);
+            design.setObjectiveIds(objIds.isEmpty() ? null : toLongListJson(objIds));
+            design.setObjectiveId(objIds.isEmpty() ? null : objIds.get(0));
+        }
         List<TeachingPlanTargetDesign.KnowledgePointItem> points = design.getKnowledgePoints();
         // 前端只传了旧单字段时，组装成列表
         if (ObjectUtils.isEmpty(points)
@@ -2720,6 +2942,88 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         } else if (design.getKnowledgePointsJson() == null && design.getKnowledgePoints() != null) {
             // 显式传空列表：清空 JSON
             design.setKnowledgePointsJson("[]");
+        }
+    }
+
+    private void validateTargetDesignObjectives(TeachingPlanTargetDesign design, Long planId) {
+        if (design == null || planId == null || targetDesignPermissions == null) {
+            return;
+        }
+        for (Long oid : extractTargetDesignObjectiveIds(design)) {
+            targetDesignPermissions.requireSamePlan(OBJECTIVE, oid, planId);
+        }
+    }
+
+    /** 兼容读取多选 objectiveIds（JSON 数组或逗号/顿号串）与旧单选 objectiveId，去重保序。 */
+    private static List<Long> extractTargetDesignObjectiveIds(TeachingPlanTargetDesign design) {
+        List<Long> result = new ArrayList<>();
+        if (design == null) {
+            return result;
+        }
+        Set<Long> seen = new LinkedHashSet<>();
+        String raw = design.getObjectiveIds();
+        if (StringUtils.isNotBlank(raw)) {
+            String trimmed = raw.trim();
+            if (trimmed.startsWith("[")) {
+                try {
+                    List<Object> parsed = OBJECT_MAPPER.readValue(trimmed, new TypeReference<List<Object>>() {});
+                    if (parsed != null) {
+                        for (Object item : parsed) {
+                            Long id = parsePositiveLong(item == null ? null : String.valueOf(item));
+                            if (id != null && seen.add(id)) {
+                                result.add(id);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // 回退按分隔符解析
+                }
+            }
+            if (result.isEmpty()) {
+                for (String token : trimmed.replace("[", "").replace("]", "").replace("\"", "").split("[,，、;；\\s]+")) {
+                    Long id = parsePositiveLong(token);
+                    if (id != null && seen.add(id)) {
+                        result.add(id);
+                    }
+                }
+            }
+        } else if ((raw == null || !design.isObjectiveIdsSpecified()) && design.getObjectiveId() != null) {
+            if (seen.add(design.getObjectiveId())) {
+                result.add(design.getObjectiveId());
+            }
+        }
+        return result;
+    }
+
+    private static Long parsePositiveLong(String raw) {
+        if (StringUtils.isBlank(raw)) {
+            return null;
+        }
+        try {
+            long val = Long.parseLong(raw.trim());
+            return val > 0 ? val : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String toLongListJson(List<Long> ids) {
+        if (ObjectUtils.isEmpty(ids)) {
+            return null;
+        }
+        try {
+            return OBJECT_MAPPER.writeValueAsString(ids);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("objectiveIds 序列化失败: " + e.getMessage(), e);
+        }
+    }
+
+    private static void fillObjectiveIdsCompatibility(TeachingPlanTargetDesign design) {
+        if (design == null) {
+            return;
+        }
+        if (StringUtils.isBlank(design.getObjectiveIds()) && design.getObjectiveId() != null) {
+            design.setObjectiveIds(toLongListJson(Collections.singletonList(design.getObjectiveId())));
         }
     }
 
