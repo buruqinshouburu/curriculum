@@ -6,6 +6,8 @@ public class KCheckExportVo {
     private Long majorId;
     private Long collegeId;
     private Long schemeId;
+    private Long subMajorId;
+    private Long directionId;
     private List<Long> sourceIds;
 
     public Long getMajorId() {
@@ -38,5 +40,21 @@ public class KCheckExportVo {
 
     public void setSchemeId(Long schemeId) {
         this.schemeId = schemeId;
+    }
+
+    public Long getSubMajorId() {
+        return subMajorId;
+    }
+
+    public void setSubMajorId(Long subMajorId) {
+        this.subMajorId = subMajorId;
+    }
+
+    public Long getDirectionId() {
+        return directionId;
+    }
+
+    public void setDirectionId(Long directionId) {
+        this.directionId = directionId;
     }
 }

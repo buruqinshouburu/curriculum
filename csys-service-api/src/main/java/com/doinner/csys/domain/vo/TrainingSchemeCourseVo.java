@@ -5,6 +5,19 @@ import com.doinner.csys.domain.StandardGraduation;
 import java.util.List;
 
 public class TrainingSchemeCourseVo {
+    private Long majorId;
+    private Long subMajorId;
+    private Long directionId;
+    private String directionName;
+
+    public Long getMajorId() { return majorId; }
+    public void setMajorId(Long majorId) { this.majorId = majorId; }
+    public Long getSubMajorId() { return subMajorId; }
+    public void setSubMajorId(Long subMajorId) { this.subMajorId = subMajorId; }
+    public Long getDirectionId() { return directionId; }
+    public void setDirectionId(Long directionId) { this.directionId = directionId; }
+    public String getDirectionName() { return directionName; }
+    public void setDirectionName(String directionName) { this.directionName = directionName; }
 
     /**主键(id)*/
     private Long id;

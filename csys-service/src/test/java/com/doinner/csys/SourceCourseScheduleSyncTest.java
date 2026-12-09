@@ -54,19 +54,22 @@ class SourceCourseScheduleSyncTest {
         UnpooledDataSource dataSource = new UnpooledDataSource("org.h2.Driver",
                 "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("CREATE TABLE t_csys_training_scheme (id BIGINT, direction_ids VARCHAR(4000))");
         jdbc.execute("CREATE TABLE t_csys_course (id BIGINT PRIMARY KEY, name VARCHAR(100),"
                 + "before_course_id VARCHAR(100), after_course_id VARCHAR(100), course_attr VARCHAR(10),"
                 + "type VARCHAR(10), time_week DOUBLE, unit VARCHAR(10), source_id BIGINT,"
                 + "academic_terms_number INT, semester_schedule VARCHAR(10))");
         jdbc.execute("ALTER TABLE t_csys_course ADD course_module VARCHAR(50)");
         jdbc.execute("ALTER TABLE t_csys_course ADD course_module_children VARCHAR(50)");
+        jdbc.execute("ALTER TABLE t_csys_course ADD sub_major_id BIGINT");
+        jdbc.execute("ALTER TABLE t_csys_course ADD direction_id BIGINT");
         jdbc.execute("CREATE TABLE t_csys_course_ref_schedule (id BIGINT AUTO_INCREMENT PRIMARY KEY,"
                 + "course_id BIGINT, semester_schedule VARCHAR(10), spring_autumn VARCHAR(10),"
                 + "teach_hours DOUBLE, practice_hours DOUBLE, time_week DOUBLE, unit VARCHAR(10))");
         jdbc.execute("CREATE TABLE t_csys_training_scheme_course_schedule (id BIGINT AUTO_INCREMENT PRIMARY KEY,"
                 + "scheme_id BIGINT, course_id BIGINT, type VARCHAR(10), term INT, hours DOUBLE,"
                 + "theory_hours DOUBLE, teach_hours DOUBLE, practice_hours DOUBLE, checked INT,"
-                + "course_attr VARCHAR(10), credits DOUBLE)");
+                + "course_attr VARCHAR(10), credits DOUBLE, sort_order INT)");
         jdbc.execute("INSERT INTO t_csys_course_ref_schedule (course_id,semester_schedule,spring_autumn,teach_hours)"
                 + " VALUES (1,'1','1',10),(11,'5','2',999),(12,'4','1',888),(13,'3','1',777),(99,'1','1',123)");
         jdbc.execute("INSERT INTO t_csys_training_scheme_course_schedule (scheme_id,course_id,term,teach_hours)"

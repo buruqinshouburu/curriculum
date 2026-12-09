@@ -430,6 +430,10 @@ public class CurriculumServiceImpl implements CurriculumService {
 
     @Override
     public List<Course> listSchemeCourse(CourseVo course) {
+        if (course.getDirectionId() != null) {
+            courseMajorSelectionService.validateDirection(trainingSchemeMapper.selectTrainingSchemeById(course.getSchemeId()),
+                    course.getSubMajorId(), course.getDirectionId());
+        }
         // 排序方式归一化: ascending/descending -> asc/desc
         if (StringUtils.isNotBlank(course.getOrder())) {
             if (CourseConstant.CUR_SORT_ASC.equals(course.getOrder())) {
@@ -606,6 +610,7 @@ public class CurriculumServiceImpl implements CurriculumService {
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public CourseVo insertCourse(CourseVo course) {
+        if (course.getDirectionId() != null) throw new CoursePermissionException(400, "专业方向仅能通过方案调用设置，不能修改公共课程适用范围");
         courseMajorSelectionService.validate(course);
         courseMajorSelectionService.validateInvocation(course, null, Collections.emptyList());
         // 新增不做执笔人或关联数据校验；已有课程必须使用修改入口。
@@ -1349,6 +1354,22 @@ public class CurriculumServiceImpl implements CurriculumService {
     }
 
     private void validateInvocationSelection(CourseVo course, CourseVo stored) {
+        if (course.getDirectionId() != null || stored != null && stored.getDirectionId() != null) {
+            if (stored == null || stored.getSourceId() == null
+                    || course.getDirectionId() != null && !Objects.equals(course.getDirectionId(), stored.getDirectionId())
+                    || course.getSubMajorId() != null && !Objects.equals(course.getSubMajorId(), stored.getSubMajorId())
+                    || course.getMajorId() != null && !Objects.equals(course.getMajorId(), stored.getMajorId())) {
+                throw new CoursePermissionException(400, "不能修改公共课程或既有课程的调用方向，请按目标方向重新调用");
+            }
+            TrainingSchemeRefCourse scopeQuery = new TrainingSchemeRefCourse();
+            scopeQuery.setCourseId(stored.getId());
+            List<TrainingSchemeRefCourse> refs = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseList(scopeQuery);
+            if (refs.isEmpty()) throw new CoursePermissionException(400, "调用课程未关联培养方案");
+            for (TrainingSchemeRefCourse ref : refs) {
+                courseMajorSelectionService.validateDirection(trainingSchemeMapper.selectTrainingSchemeById(ref.getSchemeId()),
+                        stored.getSubMajorId(), stored.getDirectionId());
+            }
+        }
         if (course.getInvocationSubMajorIds() == null) return;
         TrainingSchemeRefCourse query = new TrainingSchemeRefCourse();
         query.setCourseId(course.getId());
@@ -2090,12 +2111,21 @@ public class CurriculumServiceImpl implements CurriculumService {
 
     @Override
     public Map courseStatistics(Long schemeId) {
+        return courseStatistics(schemeId, null, null);
+    }
+
+    @Override
+    public Map courseStatistics(Long schemeId, Long subMajorId, Long directionId) {
         Map map = new HashMap();
-        List<Long> courseIds = courseMapper.selectCourseCount(schemeId);
-        TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(schemeId);
+        TrainingSchemeVo trainingSchemeVo = loadResolvedScheme(schemeId);
+        List<Course> scopedCourses = loadScopedSchemeCourses(trainingSchemeVo, schemeId, subMajorId, directionId);
+        List<Long> courseIds = scopedCourses.stream()
+                .filter(c -> !"2".equals(c.getType()) && !"4".equals(c.getType()))
+                .map(Course::getId)
+                .collect(Collectors.toList());
         map.put("curriculumNum", courseIds.size());
         if (CollectionUtils.isNotEmpty(courseIds)) {
-            List<Map<String, Long>> maps = courseMapper.selectKnowledgeNum(courseIds, trainingSchemeVo.getMajorId());
+            List<Map<String, Long>> maps = courseMapper.selectKnowledgeNum(courseIds, trainingSchemeVo == null ? 0L : trainingSchemeVo.getMajorId());
             if (ObjectUtils.isNotEmpty(maps)) {
                 Map<String, Long> stringLongMap = maps.get(0);
                 map.put("knowledgeUnitNum", stringLongMap.get("unitCount"));
@@ -2104,14 +2134,6 @@ public class CurriculumServiceImpl implements CurriculumService {
                 map.put("knowledgeUnitNum", 0);
                 map.put("knowledgePointNum", 0);
             }
-//            List<Long> unitIds = courseMapper.selectUnitCount(courseIds,trainingSchemeVo.getMajorId());
-//            map.put("knowledgeUnitNum", unitIds.size());
-//            if (CollectionUtils.isNotEmpty(unitIds)) {
-//                List<Long> pointIds = courseMapper.selectPointCount(unitIds);
-//                map.put("knowledgePointNum", pointIds.size());
-//            } else {
-//                map.put("knowledgePointNum", 0);
-//            }
         } else {
             map.put("knowledgeUnitNum", 0);
             map.put("knowledgePointNum", 0);
@@ -2119,45 +2141,91 @@ public class CurriculumServiceImpl implements CurriculumService {
         Long firstLevelPowerCountNum = trainingSchemeMapper.firstLevelPowerCountNum(schemeId);
         Long secondLevelPowerCountNum = trainingSchemeMapper.secondLevelPowerCountNum(schemeId);
         Long thirdLevelPowerCountNum = trainingSchemeMapper.thirdLevelPowerCountNum(schemeId);
-        //分母
-        int denominator = 0;
-        //分子
-        int numerator = 0;
-        KnowledgeUnitRefStdCultivation knowledgeUnitRefStdCultivation = new KnowledgeUnitRefStdCultivation();
-        knowledgeUnitRefStdCultivation.setSchemeId(schemeId);
-        List<Long> cultivationList = knowledgeUnitRefStdCultivationMapper.selectKnowledgeUnitRefStdCultivationList(knowledgeUnitRefStdCultivation).stream().map(KnowledgeUnitRefStdCultivation::getCultivationId).filter(ObjectUtils::isNotEmpty).collect(Collectors.toList());
-        //去重
-        List<Long> cultivationIds = cultivationList.stream().distinct().collect(Collectors.toList());
-        numerator = cultivationIds.size();
-        if (trainingSchemeVo != null) {
-            Long standardId = trainingSchemeVo.getStandardId();
-            if (standardId != null) {
-                List<StandardCultivation> standardCultivations = standardCultivationMapper.selectStandardCultivationAndLeafAll(standardId);
-                if (CollectionUtils.isNotEmpty(standardCultivations)) {
-                    denominator = standardCultivations.size();
-                }
-            }
+
+        // 查询培养方案下的毕业要求（优先按 schemeId 查询，无记录时回退按专业类+版本查询）
+        StandardGraduation gradQuery = new StandardGraduation();
+        gradQuery.setSchemeId(schemeId);
+        List<StandardGraduation> standardGraduations = standardGraduationMapper.selectStandardGraduationListNoJoin(gradQuery);
+        if (CollectionUtils.isEmpty(standardGraduations) && trainingSchemeVo != null) {
+            standardGraduations = standardGraduationMapper.selectStandardGraduationByMajorId(trainingSchemeVo);
         }
-        /**
-         * 重写课程支撑度  改为课程目标满足的毕业标准 分母是全部的毕业标准条数 分子是绑定的毕业标准条数
-         */
-        //根据专业查找对应的毕业要求
-        List<StandardGraduation> standardGraduations = standardGraduationMapper.selectStandardGraduationByMajorId(trainingSchemeVo);
-        if (ObjectUtils.isNotEmpty(standardGraduations)) {
-            denominator = standardGraduations.size();
-        }
-        //查找培养方案安排的课程
-        List<TrainingSchemeCourseVo> trainingSchemeCourseVos = trainingSchemeMapper.selectTrainingSchemeCoursesById(schemeId);
-        //根据课程id 查询绑定的毕业标准数量
-        if (ObjectUtils.isNotEmpty(trainingSchemeCourseVos)) {
-            numerator = courseTargetMapper.selectBoundGraduationByCourseId(trainingSchemeCourseVos.stream().map(t -> t.getId()).collect(Collectors.toList()));
-        }
-        map.put("numerator", numerator);
-        map.put("denominator", denominator);
+        List<Long> scopedAllCourseIds = scopedCourses.stream().map(Course::getId).collect(Collectors.toList());
+        List<CourseRefGraduation> bindings = CollectionUtils.isEmpty(scopedAllCourseIds)
+                ? Collections.emptyList()
+                : courseRefGraduationMapper.selectCourseTargetRefGraduationByCourseIds(scopedAllCourseIds);
+
+        com.doinner.csys.utils.SchemeOverviewCalculator.SupportMetrics metrics =
+                com.doinner.csys.utils.SchemeOverviewCalculator.computeSupportMetrics(
+                        standardGraduations, scopedCourses, bindings);
+
+        // 兼容旧字段 numerator/denominator（毕业要求覆盖率）并补充双图字段
+        map.put("numerator", metrics.getGraduationCoverageNumerator());
+        map.put("denominator", metrics.getGraduationCoverageDenominator());
+        map.put("graduationCoverageNumerator", metrics.getGraduationCoverageNumerator());
+        map.put("graduationCoverageDenominator", metrics.getGraduationCoverageDenominator());
+        map.put("requiredSupportNumerator", metrics.getRequiredSupportNumerator());
+        map.put("requiredSupportDenominator", metrics.getRequiredSupportDenominator());
         map.put("firstLevelPowerCountNum", firstLevelPowerCountNum);
         map.put("secondLevelPowerCountNum", secondLevelPowerCountNum);
         map.put("thirdLevelPowerCountNum", thirdLevelPowerCountNum);
         return map;
+    }
+
+    private TrainingSchemeVo loadResolvedScheme(Long schemeId) {
+        if (schemeId == null || trainingSchemeMapper == null) return null;
+        TrainingSchemeVo scheme = trainingSchemeMapper.selectTrainingSchemeById(schemeId);
+        if (scheme != null && courseMajorSelectionService != null) {
+            courseMajorSelectionService.resolveSchemeDirections(Collections.singletonList(scheme));
+        }
+        return scheme;
+    }
+
+    private List<Course> loadScopedSchemeCourses(TrainingSchemeVo scheme, Long schemeId, Long subMajorId, Long directionId) {
+        if (schemeId == null) return Collections.emptyList();
+        if (directionId != null && courseMajorSelectionService != null) {
+            courseMajorSelectionService.validateDirection(scheme, subMajorId, directionId);
+        }
+        List<TrainingSchemeRefCourse> refs = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseByTrainingSchemeVoId(schemeId);
+        if (ObjectUtils.isEmpty(refs)) {
+            return Collections.emptyList();
+        }
+        List<Long> refCourseIds = refs.stream().map(TrainingSchemeRefCourse::getCourseId).distinct().collect(Collectors.toList());
+        if (CollectionUtils.isEmpty(refCourseIds)) {
+            return Collections.emptyList();
+        }
+        List<Course> courses = courseMapper.selectCoursesByIds(refCourseIds);
+        return com.doinner.csys.utils.SchemeOverviewCalculator.filterCoursesForScope(courses, scheme, subMajorId, directionId);
+    }
+
+    @Override
+    public List<Long> getScopedCourseIds(Long schemeId, Long subMajorId, Long directionId) {
+        TrainingSchemeVo scheme = loadResolvedScheme(schemeId);
+        return loadScopedSchemeCourses(scheme, schemeId, subMajorId, directionId).stream()
+                .map(Course::getId)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<List<Long>> getAllScopedCourseIdGroups(Long schemeId) {
+        TrainingSchemeVo scheme = loadResolvedScheme(schemeId);
+        if (scheme == null) return Collections.emptyList();
+        List<TrainingSchemeRefCourse> refs = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseByTrainingSchemeVoId(schemeId);
+        if (ObjectUtils.isEmpty(refs)) return Collections.emptyList();
+        List<Long> refCourseIds = refs.stream().map(TrainingSchemeRefCourse::getCourseId).distinct().collect(Collectors.toList());
+        if (CollectionUtils.isEmpty(refCourseIds)) return Collections.emptyList();
+        List<Course> allCourses = courseMapper.selectCoursesByIds(refCourseIds);
+        List<com.doinner.csys.utils.SchemeOverviewCalculator.ScopeKey> scopes =
+                com.doinner.csys.utils.SchemeOverviewCalculator.resolveSchemeScopes(scheme);
+        List<List<Long>> groups = new ArrayList<>();
+        for (com.doinner.csys.utils.SchemeOverviewCalculator.ScopeKey scope : scopes) {
+            List<Long> ids = com.doinner.csys.utils.SchemeOverviewCalculator.filterCoursesForScope(
+                            allCourses, scheme, scope.getSubMajorId(), scope.getDirectionId())
+                    .stream().map(Course::getId).collect(Collectors.toList());
+            if (!ids.isEmpty()) {
+                groups.add(ids);
+            }
+        }
+        return groups;
     }
 
 
@@ -2649,6 +2717,7 @@ public class CurriculumServiceImpl implements CurriculumService {
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public void insertCourseByTemplate(CourseTemplateVo courseTemplateVo) {
+        if (courseTemplateVo.getDirectionId() != null) throw new CoursePermissionException(400, "专业方向请通过方案课程调用接口设置");
         coursePermissions.lockKnowledgeSources(courseTemplateVo.getIds());
         for (Long id : courseTemplateVo.getIds()) {
             CourseVo courseVo = selectCourseById(id);
@@ -2764,6 +2833,7 @@ public class CurriculumServiceImpl implements CurriculumService {
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public void insertCourseByTemplate_new(CourseTemplateVo courseTemplateVo) {
+        if (courseTemplateVo.getDirectionId() != null) throw new CoursePermissionException(400, "专业方向请通过方案课程调用接口设置");
         coursePermissions.lockKnowledgeSources(courseTemplateVo.getIds());
         //查询所有选择的课程
         List<Course> oldCourseList = courseMapper.selectCoursesByIds(courseTemplateVo.getIds());
@@ -2997,25 +3067,34 @@ public class CurriculumServiceImpl implements CurriculumService {
 
     @Override
     public Map<String, Object> getSchemeCourseInfo(Long schemeId) {
+        return getSchemeCourseInfo(schemeId, null, null);
+    }
+
+    @Override
+    public Map<String, Object> getSchemeCourseInfo(Long schemeId, Long subMajorId, Long directionId) {
         HashMap<String, Object> data = new HashMap<>();
-        AtomicInteger pointNum = new AtomicInteger(0);
-        HashMap<Long, KnowledgeUnitVo> unitNumMap = new HashMap<>();
-        //查询培养方案绑定的课程
-        List<TrainingSchemeRefCourse> trainingSchemeRefCourses = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseByTrainingSchemeVoId(schemeId);
-        //查询课程信息
-        if (ObjectUtils.isNotEmpty(trainingSchemeRefCourses)) {
-            List<Course> courses = courseMapper.selectCoursesByIds(trainingSchemeRefCourses.stream().map(a -> a.getCourseId()).collect(Collectors.toList()));
-            //查询课程关联的知识单元、知识点数量
-            List<Map<String, Long>> maps = courseMapper.selectKnowledgeNum(courses.stream().map(c->c.getId()).collect(Collectors.toList()), 0L);
+        data.put("courseNum", 0L);
+        data.put("courseKnowLedgeUnitNum", 0);
+        data.put("courseKnowLedgePointNum", 0);
+        data.put("trainingNum", 0L);
+        data.put("trainingHours", 0.0);
+        data.put("trainingWeeks", 0.0);
+        data.put("trainingCredits", 0.0);
+        data.put("practicalNum", 0L);
+        data.put("practicalHours", 0.0);
+        data.put("practicalWeeks", 0.0);
+        data.put("practicalCredits", 0.0);
+
+        TrainingSchemeVo scheme = loadResolvedScheme(schemeId);
+        List<Course> courses = loadScopedSchemeCourses(scheme, schemeId, subMajorId, directionId);
+        if (CollectionUtils.isNotEmpty(courses)) {
+            List<Long> courseIds = courses.stream().map(Course::getId).collect(Collectors.toList());
+            List<Map<String, Long>> maps = courseMapper.selectKnowledgeNum(courseIds, 0L);
             if (ObjectUtils.isNotEmpty(maps)) {
                 Map<String, Long> stringLongMap = maps.get(0);
                 data.put("courseKnowLedgeUnitNum", stringLongMap.get("unitCount"));
                 data.put("courseKnowLedgePointNum", stringLongMap.get("pointCount"));
-            } else {
-                data.put("courseKnowLedgeUnitNum", 0);
-                data.put("courseKnowLedgePointNum", 0);
             }
-            //统计训练课目与实践项目的总学时、总学分
             AtomicDouble trainingWeeks = new AtomicDouble(0);
             AtomicDouble trainingHours = new AtomicDouble(0);
             AtomicDouble trainingCredits = new AtomicDouble(0);
@@ -3029,7 +3108,6 @@ public class CurriculumServiceImpl implements CurriculumService {
                 AtomicDouble credits = training ? trainingCredits : practicalCredits;
                 List<CourseSchedule> details = courseVo.getCourseScheduleList();
                 if (CollectionUtils.isNotEmpty(details)) {
-                    // The header subtotal can mix weeks and hours; only detail units are authoritative.
                     for (CourseSchedule detail : details) {
                         double duration = detail.getTimeWeek() == null ? 0 : detail.getTimeWeek();
                         if ("1".equals(detail.getUnit())) weeks.addAndGet(duration);
@@ -3040,28 +3118,27 @@ public class CurriculumServiceImpl implements CurriculumService {
                     if ("1".equals(courseVo.getUnit())) weeks.addAndGet(duration);
                     if ("2".equals(courseVo.getUnit())) hours.addAndGet(duration);
                 }
-                credits.addAndGet(courseVo.getCredit() == null ? 0 : courseVo.getCredit());
+                credits.addAndGet(com.doinner.csys.utils.SchemeOverviewCalculator.resolvePracticalCourseCredit(courseVo));
             });
-            //返回课程相关统计
-            data.put("courseNum", courses.stream().filter(c -> c.getType().equals("1") || c.getType().equals("3")).count());
-//            data.put("courseKnowLedgeUnitNum", unitNumMap.size());
-//            data.put("courseKnowLedgePointNum", pointNum.get());
-            //返回训练课目相关统计
-            data.put("trainingNum", courses.stream().filter(c -> c.getType().equals("2")).count());
+            data.put("courseNum", courses.stream().filter(c -> "1".equals(c.getType()) || "3".equals(c.getType())).count());
+            data.put("trainingNum", courses.stream().filter(c -> "2".equals(c.getType())).count());
             data.put("trainingHours", trainingHours.get());
             data.put("trainingWeeks", trainingWeeks.get());
-            data.put("trainingCredits", trainingCredits.get());
-            //返回实践训练相关统计
-            data.put("practicalNum", courses.stream().filter(c -> c.getType().equals("4")).count());
+            data.put("trainingCredits", com.doinner.csys.utils.SchemeOverviewCalculator.roundCourseCredit(trainingCredits.get()));
+            data.put("practicalNum", courses.stream().filter(c -> "4".equals(c.getType())).count());
             data.put("practicalHours", practicalHours.get());
             data.put("practicalWeeks", practicalWeeks.get());
-            data.put("practicalCredits", practicalCredits.get());
+            data.put("practicalCredits", com.doinner.csys.utils.SchemeOverviewCalculator.roundCourseCredit(practicalCredits.get()));
         }
         return data;
     }
 
     @Override
     public List<Course> checkSchemeCourse(TrainingCourseVo trainingCourseVo) {
+        if (trainingCourseVo.getDirectionId() != null) {
+            courseMajorSelectionService.validateDirection(trainingSchemeMapper.selectTrainingSchemeById(trainingCourseVo.getSchemeId()),
+                    trainingCourseVo.getSubMajorId(), trainingCourseVo.getDirectionId());
+        }
         // 排序方式归一化: ascending/descending -> asc/desc
         if (StringUtils.isNotBlank(trainingCourseVo.getOrder())) {
             if (CourseConstant.CUR_SORT_ASC.equals(trainingCourseVo.getOrder())) {

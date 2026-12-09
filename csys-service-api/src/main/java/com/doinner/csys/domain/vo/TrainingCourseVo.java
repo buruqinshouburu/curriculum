@@ -26,6 +26,10 @@ public class TrainingCourseVo {
     private Double  hours;
     private Double  credit;
     private Long  subMajorId;
+    private Long directionId;
+
+    public Long getDirectionId() { return directionId; }
+    public void setDirectionId(Long directionId) { this.directionId = directionId; }
 
     /** 排序字段: 前端属性名 -> 数据库列名(列名与 selectCoursesByIdsWithSort 别名一致) */
     private static Map<String, String> propMapping = new HashMap<String, String>();

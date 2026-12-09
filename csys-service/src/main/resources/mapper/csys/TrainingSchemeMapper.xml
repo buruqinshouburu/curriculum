@@ -4,6 +4,7 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.doinner.csys.dao.TrainingSchemeMapper">
     <resultMap type="com.doinner.csys.domain.TrainingScheme" id="TrainingSchemeResult">
+        <result property="directionIds" column="direction_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="id" column="id"/>
         <result property="name" column="name"/>
         <result property="planName" column="plan_name"/>
@@ -35,6 +36,7 @@
     </resultMap>
 
     <resultMap type="com.doinner.csys.domain.vo.TrainingSchemeVo" id="TrainingSchemeVoResult">
+        <result property="directionIds" column="direction_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="id" column="id"/>
         <result property="name" column="name"/>
         <result property="planName" column="plan_name"/>
@@ -79,6 +81,7 @@
     </resultMap>
 
     <resultMap type="com.doinner.csys.domain.vo.TrainingSchemeVo" id="TrainingSchemeVoNewResult">
+        <result property="directionIds" column="direction_ids" typeHandler="com.doinner.csys.handler.CourseMajorIdsTypeHandler"/>
         <result property="id" column="id"/>
         <result property="name" column="name"/>
         <result property="planName" column="plan_name"/>
@@ -130,6 +133,10 @@
     </resultMap>
 
     <resultMap type="com.doinner.csys.domain.vo.TrainingSchemeCourseVo" id="CourseResult">
+        <result property="majorId" column="c_major_id"/>
+        <result property="subMajorId" column="c_sub_major_id"/>
+        <result property="directionId" column="c_direction_id"/>
+        <result property="directionName" column="direction_name"/>
         <result property="id" column="c_id"/>
         <result property="name" column="c_name"/>
         <result property="status" column="c_status"/>
@@ -271,6 +278,10 @@
 
     <sql id="selectTrainingSchemeCourses">
         select c.id             as c_id,
+               c.major_id       as c_major_id,
+               c.sub_major_id   as c_sub_major_id,
+               c.direction_id   as c_direction_id,
+               direction.name   as direction_name,
                c.name           as c_name,
                c.status         as c_status,
                c.hours          as c_hours,
@@ -288,6 +299,7 @@
                 c.semester_Schedule,
                c.exa_Method
         from t_csys_course c
+                 left join t_csys_std_major direction on direction.id = c.direction_id
                  left join t_csys_training_scheme_ref_course src on src.course_id = c.id
                  left join t_csys_training_scheme_course_schedule scs on scs.course_id=c.id and scs.scheme_id=src.scheme_id
     </sql>
@@ -408,6 +420,9 @@
     <select id="selectTrainingSchemeCoursesById" parameterType="Long" resultMap="CourseResult">
         <include refid="selectTrainingSchemeCourses"/>
         where src.scheme_id = #{id}
+        <include refid="com.doinner.csys.dao.CourseMapper.activeSchemeDirectionFilter">
+            <property name="schemeExpression" value="src.scheme_id"/>
+        </include>
     </select>
 
     <select id="selectTrainingSchemeCategoryList" parameterType="com.doinner.csys.domain.TrainingScheme"
@@ -613,6 +628,7 @@
                ts.file_id,
                ts.file_name,
                ts.major_id,
+        ts.direction_ids,
                ts.class_id,
                ts.year,
                ts.create_time,
@@ -662,6 +678,7 @@
         ts.file_id,
         ts.file_name,
         ts.major_id,
+        ts.direction_ids,
         ts.sub_major_id,
         ts.class_id,
         ts.year,
@@ -722,6 +739,9 @@
             </if>
             <if test="majorId != null">
                 major_id,
+            </if>
+            <if test="directionIds != null">
+                direction_ids,
             </if>
             <if test="classId != null">
                 class_id,
@@ -812,6 +832,9 @@
             <if test="majorId != null">
                 #{majorId},
             </if>
+            <if test="directionIds != null">
+                #{directionIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},
+            </if>
             <if test="classId != null">
                 #{classId},
             </if>
@@ -873,6 +896,9 @@
     <update id="updateTrainingScheme" parameterType="com.doinner.csys.domain.TrainingScheme">
         update t_csys_training_scheme
         <trim prefix="SET" suffixOverrides=",">
+            <if test="directionIds != null">
+                direction_ids = #{directionIds,typeHandler=com.doinner.csys.handler.CourseMajorIdsTypeHandler},
+            </if>
             <if test="name != null and name != ''">
                 name = #{name},
             </if>
@@ -1641,13 +1667,25 @@
     </select>
 
     <select id="selectTrainingSchemeCoursesByIdAndsubMajorId" resultMap="CourseResult">
+        <bind name="directionId" value="null"/>
         <include refid="selectTrainingSchemeCourses"/>
         where src.scheme_id = #{id}
+        <include refid="com.doinner.csys.dao.CourseMapper.activeSchemeDirectionFilter">
+            <property name="schemeExpression" value="src.scheme_id"/>
+        </include>
         <if test="subMajorId !=null and subMajorId != ''">
             <include refid="com.doinner.csys.dao.CourseMapper.invokedDirectionFilter">
                 <property name="directionParameter" value="subMajorId"/>
                 <property name="schemeExpression" value="src.scheme_id"/>
             </include>
         </if>
+    </select>
+    <select id="selectTrainingSchemeCoursesByDirection" resultMap="CourseResult">
+        <include refid="selectTrainingSchemeCourses"/>
+        where src.scheme_id = #{id}
+        <include refid="com.doinner.csys.dao.CourseMapper.invokedDirectionFilter">
+            <property name="directionParameter" value="subMajorId"/>
+            <property name="schemeExpression" value="src.scheme_id"/>
+        </include>
     </select>
 </mapper>

@@ -87,6 +87,11 @@ public class TrainingScheme extends AbstractDoinnerLogicalDelBaseEntity
     @Excel(name = "细分专业(sub_major)")
     private Long subMajorId;
 
+    private List<Long> directionIds;
+
+    public List<Long> getDirectionIds() { return directionIds; }
+    public void setDirectionIds(List<Long> directionIds) { this.directionIds = directionIds; }
+
     /**
      * 技术指挥分类(class)    0：未分类、1：技术类、2：指挥类
      */
@@ -144,6 +149,7 @@ public class TrainingScheme extends AbstractDoinnerLogicalDelBaseEntity
         this.fileName = trainingSchemeVo.getFileName();
         this.year = trainingSchemeVo.getYear();
         this.majorId = trainingSchemeVo.getMajorId();
+        this.directionIds = trainingSchemeVo.getDirectionIds();
         this.classId = trainingSchemeVo.getClassId();
         this.sysflag = trainingSchemeVo.getSysflag();
 

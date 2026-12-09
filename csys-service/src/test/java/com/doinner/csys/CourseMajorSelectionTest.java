@@ -225,11 +225,12 @@ class CourseMajorSelectionTest {
                 + "<mapper namespace=\"scope\"><select id=\"list\" resultType=\"long\">"
                 + "select c.id from t_csys_course c join t_csys_training_scheme_ref_course r on r.course_id=c.id where r.scheme_id=#{schemeId} "
                 + "<include refid=\"com.doinner.csys.dao.CourseMapper.invokedDirectionFilter\">"
-                + "<property name=\"directionParameter\" value=\"directionId\"/>"
+                + "<property name=\"directionParameter\" value=\"subMajorId\"/>"
                 + "<property name=\"schemeExpression\" value=\"r.scheme_id\"/></include> order by c.id</select></mapper>";
         new XMLMapperBuilder(new StringReader(query), config, "scope.xml", config.getSqlFragments()).parse();
         JdbcTemplate jdbc = new JdbcTemplate(db);
         jdbc.execute("create table t_csys_course (id bigint, source_id bigint, major_Id bigint, sub_Major_Id bigint, invocation_sub_major_ids varchar(4000), type varchar(10), course_Module varchar(50), course_Module_Children varchar(50), location varchar(50), program_Level varchar(50))");
+        jdbc.execute("alter table t_csys_course add direction_id bigint");
         jdbc.execute("create table t_csys_training_scheme_ref_course (scheme_id bigint, course_id bigint)");
         jdbc.execute("create table t_csys_std_major (id bigint, parent_id bigint)");
         jdbc.execute("insert into t_csys_std_major values (101,10),(102,10),(201,20)");
@@ -238,26 +239,26 @@ class CourseMajorSelectionTest {
         Map<String, Object> params = new HashMap<>();
         params.put("schemeId", 5L);
         try (SqlSession session = new SqlSessionFactoryBuilder().build(config).openSession(true)) {
-            params.put("directionId", 101L);
+            params.put("subMajorId", 101L);
             assertEquals(Arrays.asList(2L, 3L), session.selectList("scope.list", params));
-            params.put("directionId", 102L);
+            params.put("subMajorId", 102L);
             assertEquals(Arrays.asList(1L, 3L), session.selectList("scope.list", params), "Other schemes must not shadow a major-wide copy");
             jdbc.execute("insert into t_csys_std_major values (103,10)");
-            params.put("directionId", 103L);
+            params.put("subMajorId", 103L);
             assertEquals(Arrays.asList(1L, 3L), session.selectList("scope.list", params));
-            params.put("directionId", 201L);
+            params.put("subMajorId", 201L);
             assertEquals(Collections.singletonList(3L), session.selectList("scope.list", params));
             jdbc.execute("update t_csys_course set invocation_sub_major_ids='102,103' where id=2");
             session.clearCache();
-            params.put("directionId", 101L);
+            params.put("subMajorId", 101L);
             assertEquals(Arrays.asList(1L, 3L), session.selectList("scope.list", params));
-            params.put("directionId", 102L);
+            params.put("subMajorId", 102L);
             assertEquals(Arrays.asList(2L, 3L), session.selectList("scope.list", params));
-            params.put("directionId", 103L);
+            params.put("subMajorId", 103L);
             assertEquals(Arrays.asList(2L, 3L), session.selectList("scope.list", params));
             jdbc.execute("update t_csys_course set type='2' where id in (1,2,4)");
             session.clearCache();
-            params.put("directionId", 201L);
+            params.put("subMajorId", 201L);
             assertEquals(Arrays.asList(1L, 2L, 3L), session.selectList("scope.list", params),
                     "Training subjects remain visible regardless of professional direction");
         }
@@ -322,6 +323,7 @@ class CourseMajorSelectionTest {
             assertEquals(input.getSubMajorIds(), saved.getSubMajorIds());
             jdbc.execute("CREATE TABLE t_csys_course_ref_schedule (id bigint, course_id bigint, semester_schedule varchar(10), spring_autumn varchar(10), teach_hours double, practice_hours double, time_week double, unit varchar(10))");
             jdbc.execute("CREATE TABLE t_csys_training_scheme_ref_course (scheme_id bigint, course_id bigint)");
+            jdbc.execute("CREATE TABLE t_csys_training_scheme (id bigint, direction_ids varchar(4000))");
             jdbc.execute("CREATE TABLE t_csys_std_major (id bigint, parent_id bigint)");
             jdbc.execute("CREATE TABLE sys_dept (dept_id bigint, dept_name varchar(100))");
             jdbc.execute("INSERT INTO t_csys_std_major VALUES (101,10),(102,10),(103,10)");

@@ -18,6 +18,7 @@ import com.doinner.csys.entity.csys.model.DictContent;
 import com.doinner.csys.entity.csys.po.CourseRefKnowledgeUnit;
 import com.doinner.csys.io.service.ExportService;
 import com.doinner.csys.service.CourseService;
+import com.doinner.csys.service.CourseMajorSelectionService;
 import com.doinner.csys.service.TrainingService;
 import com.doinner.csys.utils.UserUtils;
 import com.doinner.csys.utils.CourseInvocationScope;
@@ -42,6 +43,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class CourseServiceImpl implements CourseService {
+    @Resource
+    private CourseMajorSelectionService courseMajorSelectionService;
     @javax.annotation.Resource
     private CoursePermissionService coursePermissions;
 
@@ -216,13 +219,20 @@ public class CourseServiceImpl implements CourseService {
     public Message courseInvoke(CourseTemplateVo courseTemplateVo) {
         coursePermissions.lockKnowledgeSources(courseTemplateVo.getIds());
         TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(courseTemplateVo.getTrainingSchemeId());
+        if (courseTemplateVo.getDirectionId() != null) {
+            courseMajorSelectionService.validateDirection(trainingSchemeVo, courseTemplateVo.getSubMajorId(), courseTemplateVo.getDirectionId());
+            if (courseTemplateVo.getMajorId() != null && !Objects.equals(courseTemplateVo.getMajorId(), trainingSchemeVo.getMajorId())) {
+                throw new com.doinner.csys.permission.CoursePermissionException(400, "专业类不属于方案");
+            }
+        }
         List<Course> sources = courseMapper.selectCoursesByIds(courseTemplateVo.getIds());
         //查询该培养方案是否已经调用该课程
         List<TrainingSchemeRefCourse> trainingSchemeRefCourses = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseByTrainingSchemeVoId(courseTemplateVo.getTrainingSchemeId());
         List<Long> hasInvokeCourseIds = trainingSchemeRefCourses.stream().map(t -> t.getCourseId()).collect(Collectors.toList());
         List<Long> quoteCourseIds=courseTemplateVo.getIds();
         if(ObjectUtils.isNotEmpty(hasInvokeCourseIds)){
-            List<Course> hasInvokeCourses = courseMapper.selectCoursesByIds(hasInvokeCourseIds);
+            List<Course> hasInvokeCourses = CourseInvocationScope.forSchemeDirections(
+                    courseMapper.selectCoursesByIds(hasInvokeCourseIds), trainingSchemeVo.getDirectionIds());
             //专业课程及军士任职基础/任职岗位按专业方向去重，
             //否则同一课程模块(及子模块)下同一门课只能调用一次
             quoteCourseIds = sources.stream()
@@ -315,14 +325,17 @@ public class CourseServiceImpl implements CourseService {
                 if (target.getLocation() == null || Objects.equals(invoked.getLocation(), target.getLocation())) return true;
                 continue;
             }
-            boolean directionScoped = professional || sergeantDirection || practical;
+            boolean directionScoped = professional || sergeantDirection || practical
+                    || target.getDirectionId() != null || invoked.getDirectionId() != null;
             if ((practical && targetCourseModule == null || Objects.equals(invoked.getCourseModule(), targetCourseModule))
                     && (practical && targetCourseModuleChildren == null || Objects.equals(invoked.getCourseModuleChildren(), targetCourseModuleChildren))
                     && (target.getLocation() == null || Objects.equals(invoked.getLocation(), target.getLocation()))
                     && (target.getProgramLevel() == null || Objects.equals(invoked.getProgramLevel(), target.getProgramLevel()))
                     && (!directionScoped || (Objects.equals(invoked.getMajorId(), targetMajorId)
                     && (targetSubMajorId == null || invoked.getSubMajorId() == null
-                        || Objects.equals(invoked.getSubMajorId(), targetSubMajorId))))) {
+                        || Objects.equals(invoked.getSubMajorId(), targetSubMajorId))
+                    && (target.getDirectionId() == null || invoked.getDirectionId() == null
+                        || Objects.equals(invoked.getDirectionId(), target.getDirectionId()))))) {
                 return true;
             }
         }
@@ -397,6 +410,8 @@ public class CourseServiceImpl implements CourseService {
         courseTemplateVo = invocationTarget(courseTemplateVo, trainingSchemeVo, c);
         Course course = new Course();
         BeanUtils.copyProperties(c, course);
+        course.setDirectionId(courseTemplateVo.getDirectionId());
+        course.setDirectionName(null);
         course.setInvocationSubMajorIds(null);
         course.setSourceId(c.getId());
         course.setMajorId(c.getMajorId() == null ? trainingSchemeVo.getMajorId() : c.getMajorId());
@@ -430,6 +445,7 @@ public class CourseServiceImpl implements CourseService {
             course.setProgramLevel(courseTemplateVo.getProgramLevel());
         }
         if ("2".equals(course.getType())) {
+            course.setDirectionId(null);
             course.setMajorId(null);
             course.setSubMajorId(null);
             course.setInvocationSubMajorIds(null);
@@ -467,6 +483,7 @@ public class CourseServiceImpl implements CourseService {
         }
         if (target.getLocation() == null) target.setLocation(source.getLocation());
         if (target.getProgramLevel() == null) target.setProgramLevel(source.getProgramLevel());
+        if ("2".equals(source.getType())) target.setDirectionId(null);
         return target;
     }
 

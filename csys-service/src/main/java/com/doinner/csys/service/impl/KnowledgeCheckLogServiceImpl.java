@@ -5,6 +5,7 @@ import com.doinner.csys.domain.*;
 import com.doinner.csys.domain.vo.*;
 import com.doinner.csys.service.KnowledgeCheckLogService;
 import com.doinner.csys.utils.DuplicateCheckUtil;
+import com.doinner.csys.utils.SchemeOverviewCalculator;
 import com.doinner.common.core.utils.PageUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.ibatis.session.ExecutorType;
@@ -104,21 +105,86 @@ public class KnowledgeCheckLogServiceImpl implements KnowledgeCheckLogService {
         }
     }
 
+    @Override
+    public void knowledgePointCheckScoped(List<List<Long>> scopedCourseGroups) {
+        if (ObjectUtils.isEmpty(scopedCourseGroups)) {
+            return;
+        }
+        List<Long> unionCourseIds = scopedCourseGroups.stream()
+                .filter(Objects::nonNull)
+                .flatMap(Collection::stream)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (ObjectUtils.isEmpty(unionCourseIds)) {
+            return;
+        }
+        String key = getStringKey(unionCourseIds);
+        if (ObjectUtils.isEmpty(key)) {
+            return;
+        }
+        if (!setNX(key)) {
+            System.out.println("已经在使用");
+            return;
+        }
+        try {
+            long startTime = System.currentTimeMillis();
+            knowledgeCheckLogMapper.deleteByCourseId(unionCourseIds);
+            knowledgeNoCheckLogMapper.deleteByCourseId(unionCourseIds);
+            knowledgeChekTotalMapper.deleteByCourseId(unionCourseIds);
+            List<KnowledgeCheckLogVo> knowLedgeCheckLogVoList = new ArrayList<>();
+            List<KnowledgePointVoMaps> voList = knowledgePointMapper.checkCoursePoints(unionCourseIds);
+            Set<Long> filterIds = voList.stream().map(KnowledgePointVoMaps::getcId).collect(Collectors.toSet());
+            if (ObjectUtils.isEmpty(filterIds)) {
+                return;
+            }
+            List<KnowledgeCheckLogVo> idCompose = SchemeOverviewCalculator.buildScopedCheckPairs(scopedCourseGroups, filterIds);
+            checkLogRe(idCompose, knowLedgeCheckLogVoList);
+            if (ObjectUtils.isEmpty(idCompose)) {
+                percentage(0, 1, 2, 3);
+            }
+            insetLogList(knowLedgeCheckLogVoList);
+            if (ObjectUtils.isEmpty(knowLedgeCheckLogVoList)) {
+                percentage(0, 1, 3, 3);
+            }
+            System.out.println(System.currentTimeMillis() - startTime);
+            redisTemplate.delete(key);
+        } catch (Exception e) {
+            e.printStackTrace();
+            redisTemplate.delete(key);
+        }
+    }
+
 
     @Override
     public KnowledgeChekTotalVo selectCheckPointLog(List<Long> courseIds) {
+        if (ObjectUtils.isEmpty(courseIds)) {
+            KnowledgeChekTotalVo empty = new KnowledgeChekTotalVo();
+            empty.setRepeatNum(0L);
+            empty.setTotalCurriculumNum(0);
+            empty.setTotalUnitNum(0L);
+            empty.setTotalPointNum(0L);
+            empty.setArtificialCheckResultList(PageDataTable.success(Collections.emptyList()));
+            return empty;
+        }
         KnowledgeChekTotalVo vo = getTotal(courseIds);
         PageUtils.startPage();
-        if (ObjectUtils.isNotEmpty(courseIds)) {
-            List<KnowledgeCheckLog> knowledgeCheckLogList = knowledgeCheckLogMapper.selectKnowledgeCheckLogListByCourses(courseIds);
-            vo.setArtificialCheckResultList(PageDataTable.success(knowledgeCheckLogList));
-        }
+        List<KnowledgeCheckLog> knowledgeCheckLogList = knowledgeCheckLogMapper.selectKnowledgeCheckLogListByCourses(courseIds);
+        vo.setArtificialCheckResultList(PageDataTable.success(knowledgeCheckLogList));
         return vo;
     }
 
 
     @Override
     public KnowledgeChekTotalVo selectCheckPointLogNoList(List<Long> courseIds) {
+        if (ObjectUtils.isEmpty(courseIds)) {
+            KnowledgeChekTotalVo empty = new KnowledgeChekTotalVo();
+            empty.setRepeatNum(0L);
+            empty.setTotalCurriculumNum(0);
+            empty.setTotalUnitNum(0L);
+            empty.setTotalPointNum(0L);
+            return empty;
+        }
         return getTotal(courseIds);
     }
 

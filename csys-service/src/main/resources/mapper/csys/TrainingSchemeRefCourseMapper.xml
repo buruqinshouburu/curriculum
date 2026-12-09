@@ -128,9 +128,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <select id="selectTrainingSchemeRefCourseByTrainingSchemeVoIdAndCourseType"
             resultMap="TrainingSchemeRefCourseResult">
+        <bind name="directionId" value="trainingCourseVo.directionId"/>
         select tsrc.* from t_csys_training_scheme_ref_course tsrc
         inner join t_csys_course c on c.id=tsrc.course_id
         where tsrc.scheme_id=#{trainingCourseVo.schemeId}
+        <include refid="com.doinner.csys.dao.CourseMapper.activeSchemeDirectionFilter">
+            <property name="schemeExpression" value="tsrc.scheme_id"/>
+        </include>
         <if test='trainingCourseVo.type == "2" and trainingCourseVo.location != null'>
             and c.location = #{trainingCourseVo.location}
         </if>
@@ -179,6 +183,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
                     <property name="schemeExpression" value="tsrc.scheme_id"/>
                 </include>
             </if>
+        </if>
+        <if test='trainingCourseVo.type != "2" and trainingCourseVo.invocationNodeOnly == true'>
+            <choose>
+                <when test="directionId != null">and c.direction_id = #{directionId}</when>
+                <otherwise>and c.direction_id is null</otherwise>
+            </choose>
         </if>
         <if test='trainingCourseVo.type != "2" and trainingCourseVo.invocationNodeOnly == true and trainingCourseVo.subMajorId == null'>
             and c.sub_major_id is null

@@ -261,10 +261,13 @@ public class NcoTrainingPlanGenerator extends TrainingPlanGenerator {
                 String displayName = NCO_SUB_MODULE_ORDER.getOrDefault(entry.getKey(), entry.getValue().get(0).getCourseModeChildrenName());
                 String title = index + "." + displayName + "课程教学安排";
                 Map<String, List<TrainingSchemeCourseModel>> directions = entry.getValue().stream().collect(
-                        Collectors.groupingBy(c -> c.getSubMajorName() == null ? "" : c.getSubMajorName(),
+                        Collectors.groupingBy(TrainingSchemeCourseModel::getScopeKey,
                                 LinkedHashMap::new, Collectors.toList()));
-                directions.forEach((direction, courses) -> generateNcoCourseTable(document,
-                        direction.isEmpty() ? title : title + "（" + direction + "）", displayName, courses));
+                directions.forEach((direction, courses) -> {
+                    String scopeName = courses.get(0).getScopeName();
+                    generateNcoCourseTable(document, scopeName == null || scopeName.isEmpty()
+                            ? title : title + "（" + scopeName + "）", displayName, courses);
+                });
                 WordUtil.createParagraph(document, "", null); // 空行
                 index++;
             }

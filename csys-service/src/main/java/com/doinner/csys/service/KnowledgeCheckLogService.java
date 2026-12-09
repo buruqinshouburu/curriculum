@@ -10,6 +10,8 @@ public interface KnowledgeCheckLogService {
     //根据课程ID查重知识点
     void knowledgePointCheck(List<Long> sourceDomainIds);
 
+    void knowledgePointCheckScoped(List<List<Long>> scopedCourseGroups);
+
     //根据课程ID查看知识点查重list+统计
     KnowledgeChekTotalVo selectCheckPointLog(List<Long> courseIds);
 

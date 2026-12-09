@@ -40,6 +40,15 @@ public class TrainingSchemeCourseModel {
     private String majorName;
     private String subMajorName;
     private Long submajorId;
+    private Long directionId;
+    private String directionName;
+
+    public Long getDirectionId() { return directionId; }
+    public void setDirectionId(Long directionId) { this.directionId = directionId; }
+    public String getDirectionName() { return directionName; }
+    public void setDirectionName(String directionName) { this.directionName = directionName; }
+    public String getScopeName() { return directionId == null ? subMajorName : directionName; }
+    public String getScopeKey() { return directionId == null ? (subMajorName == null ? "" : subMajorName) : "direction:" + directionId; }
     //项目层级
     private String projectLevelId;
     private String projectLevelName;

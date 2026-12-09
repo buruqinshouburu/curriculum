@@ -606,7 +606,8 @@ TrainingPlanGenerator {
     protected XWPFTable majorCoursesTable(XWPFDocument document, String title, List<TrainingSchemeCourseModel> courses) {
         // 创建表格标题
         WordUtil.createHeading(document, title, 3);
-        Map<String, List<TrainingSchemeCourseModel>> couseMap = courses.stream().collect(Collectors.groupingBy(course -> course.getSubMajorName()==null?"**专业方向":course.getSubMajorName()));
+        Map<String, List<TrainingSchemeCourseModel>> couseMap = courses.stream().collect(Collectors.groupingBy(
+                TrainingSchemeCourseModel::getScopeKey, LinkedHashMap::new, Collectors.toList()));
 
         // 计算总行数：表头3行 + 数据行 + 小计1行
         int dataRows = courses.size();
@@ -640,7 +641,8 @@ TrainingPlanGenerator {
             }
             XWPFTableRow row = table.getRow(moduleRowStart);
             XWPFTableCell cell1 = row.getCell(0);
-            WordUtil.setCellText(cell1, majorName, false, "1134");
+            String scopeName = courseModels.get(0).getScopeName();
+            WordUtil.setCellText(cell1, scopeName == null ? "**专业方向" : scopeName, false, "1134");
             WordUtil.mergeCellsVertical(table, 0, moduleRowStart,  moduleRowEnd - 1);
             // 设置小计行（学时三列起始=5，学期起始=8）
             setTotalRow(table, moduleRowEnd,countModel,5,8, cellWidth);
@@ -670,7 +672,7 @@ TrainingPlanGenerator {
         int dataRowStart = 1;
 
         Map<String, List<TrainingSchemeCourseModel>> courseMap = courses.stream().collect(Collectors.groupingBy(
-                c -> (c.getSubMajorName() == null ? "" : c.getSubMajorName() + " / ")
+                c -> c.getScopeKey() + " / "
                         + (c.getTrainingCourseModelName() == null ? "" : c.getTrainingCourseModelName()),
                 LinkedHashMap::new, Collectors.toList()));
         // 处理每一门课程，确定其所属模块
@@ -713,7 +715,10 @@ TrainingPlanGenerator {
             //设置模块行
             XWPFTableRow row = table.getRow(moduleRowStart.get());
             XWPFTableCell cell1 = row.getCell(0);
-            WordUtil.setCellText(cell1, modelName, false, cellWidth.getCellWidth(1));
+            TrainingSchemeCourseModel first = courseModels.get(0);
+            String displayName = (first.getScopeName() == null ? "" : first.getScopeName() + " / ")
+                    + (first.getTrainingCourseModelName() == null ? "" : first.getTrainingCourseModelName());
+            WordUtil.setCellText(cell1, displayName, false, cellWidth.getCellWidth(1));
             WordUtil.mergeCellsVertical(table, 0, moduleRowStart.get(),  moduleRowEnd - 1);
             moduleRowStart.set(moduleRowEnd);
         });
@@ -742,7 +747,7 @@ TrainingPlanGenerator {
         // 两层分组：外层专业方向(subMajorName) -> 内层项目层级(projectLevelName)，使用 LinkedHashMap 保持输入顺序
         Map<String, Map<String, List<TrainingSchemeCourseModel>>> subMajorMap = courses.stream().collect(
                 Collectors.groupingBy(
-                        c -> c.getSubMajorName() == null ? "" : c.getSubMajorName(),
+                        TrainingSchemeCourseModel::getScopeKey,
                         LinkedHashMap::new,
                         Collectors.groupingBy(
                                 c -> c.getProjectLevelName() == null ? "**" : c.getProjectLevelName(),
@@ -797,7 +802,8 @@ TrainingPlanGenerator {
             int subMajorEnd = moduleRowStart.get();
             if (subMajorEnd > subMajorStart) {
                 XWPFTableRow subMajorRow = table.getRow(subMajorStart);
-                WordUtil.setCellText(subMajorRow.getCell(0), subMajorName == null ? "" : subMajorName, false, cellWidth.getCellWidth(1));
+                String scopeName = levelMap.values().iterator().next().get(0).getScopeName();
+                WordUtil.setCellText(subMajorRow.getCell(0), scopeName == null ? "" : scopeName, false, cellWidth.getCellWidth(1));
                 WordUtil.mergeCellsVertical(table, 0, subMajorStart, subMajorEnd - 1);
             }
         });

@@ -37,9 +37,19 @@ public final class CourseInvocationScope {
                 && Objects.equals(left.getProgramLevel(), right.getProgramLevel());
     }
 
+    public static <T extends Course> List<T> forSchemeDirections(List<T> courses, List<Long> directionIds) {
+        List<T> result = new ArrayList<>();
+        for (T course : courses) {
+            if ("2".equals(course.getType()) || course.getDirectionId() == null
+                    || directionIds != null && directionIds.contains(course.getDirectionId())) result.add(course);
+        }
+        return result;
+    }
+
     public static <T extends Course> List<T> forDirection(List<T> courses, Long directionId, Long majorId) {
         List<T> result = new ArrayList<>();
         for (T course : courses) {
+            if (!"2".equals(course.getType()) && course.getDirectionId() != null) continue;
             if (directionId == null || "2".equals(course.getType())) {
                 result.add(course);
                 continue;
@@ -51,9 +61,38 @@ public final class CourseInvocationScope {
             if (isDirectionScoped(course) && course.getMajorId() != null
                     && majorId != null && !Objects.equals(course.getMajorId(), majorId)) continue;
             boolean overridden = courses.stream().anyMatch(other ->
-                    hasExplicitDirections(other) && containsDirection(other, directionId) && sameSourceScope(course, other));
+                    other.getDirectionId() == null && hasExplicitDirections(other)
+                            && containsDirection(other, directionId) && sameSourceScope(course, other));
             if (!overridden) result.add(course);
         }
         return result;
+    }
+
+    public static <T extends Course> List<T> forDirection(List<T> courses, Long subMajorId, Long directionId, Long majorId) {
+        if (directionId == null) return forDirection(courses, subMajorId, majorId);
+        List<T> result = new ArrayList<>();
+        for (T course : courses) {
+            if ("2".equals(course.getType())) {
+                result.add(course);
+                continue;
+            }
+            if (!matchesDirection(course, subMajorId, directionId, majorId)) continue;
+            boolean overridden = courses.stream().anyMatch(other -> sameSourceScope(course, other)
+                    && matchesDirection(other, subMajorId, directionId, majorId)
+                    && specificity(other) > specificity(course));
+            if (!overridden) result.add(course);
+        }
+        return result;
+    }
+
+    private static int specificity(Course course) {
+        return course.getDirectionId() != null ? 2 : hasExplicitDirections(course) ? 1 : 0;
+    }
+
+    private static boolean matchesDirection(Course course, Long subMajorId, Long directionId, Long majorId) {
+        if (course.getDirectionId() != null && !Objects.equals(course.getDirectionId(), directionId)) return false;
+        if (hasExplicitDirections(course)) return containsDirection(course, subMajorId);
+        return !isDirectionScoped(course) || course.getMajorId() == null || majorId == null
+                || Objects.equals(course.getMajorId(), majorId);
     }
 }

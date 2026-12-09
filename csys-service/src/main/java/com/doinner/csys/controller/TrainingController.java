@@ -97,8 +97,11 @@ public class TrainingController {
     /** 生成培养方案 */
     @ApiOperation("生成培养方案Word")
     @GetMapping("/scheme/createWord/{schemeId}")
-    public DataSet<TrainingSchemeVo> createTrainingPlanWord(@PathVariable("schemeId")Long schemeId){
-        return DataSet.success(trainingService.createTrainingPlanWord(schemeId));
+    public DataSet<TrainingSchemeVo> createTrainingPlanWord(
+            @PathVariable("schemeId") Long schemeId,
+            @RequestParam(value = "subMajorId", required = false) Long subMajorId,
+            @RequestParam(value = "directionId", required = false) Long directionId){
+        return DataSet.success(trainingService.createTrainingPlanWord(schemeId, subMajorId, directionId));
     }
 
     /** 根据培养方案id查询培养方案 */
@@ -153,8 +156,11 @@ public class TrainingController {
     /** 根据培养方案id查询课程列表 */
     @ApiOperation("根据培养方案id查询课程列表")
     @GetMapping("/scheme/courses/list/{id}")
-    public DataSet<List<TrainingSchemeCourseVo>> listTrainingSchemeCoursesById(@PathVariable Long id,Long subMajorId){
-        return DataSet.success(trainingService.selectTrainingSchemeCoursesById(id,subMajorId));
+    public DataSet<List<TrainingSchemeCourseVo>> listTrainingSchemeCoursesById(
+            @PathVariable("id") Long id,
+            @RequestParam(value = "subMajorId", required = false) Long subMajorId,
+            @RequestParam(value = "directionId", required = false) Long directionId){
+        return DataSet.success(trainingService.selectTrainingSchemeCoursesById(id,subMajorId,directionId));
     }
 
     /** 根据培养方案id查看培养方案视图 */
@@ -239,6 +245,14 @@ public class TrainingController {
     @PutMapping("/scheme/course/schedule")
     public DataSet<TrainingSchemeCourseSchedule> editTrainingSchemeCourseSchedule(@RequestBody TrainingSchemeCourseSchedule trainingSchemeCourseSchedule){
         return DataSet.success(trainingService.updateTrainingSchemeCourseSchedule(trainingSchemeCourseSchedule));
+    }
+
+    /** 批量保存同一学期内课程拖拽排序 */
+    @ApiOperation("保存同一学期内课程排序")
+    @PutMapping("/scheme/course/schedule/sort")
+    public Message updateTrainingSchemeCourseScheduleSort(@RequestBody List<TrainingSchemeCourseSchedule> schedules){
+        trainingService.updateTrainingSchemeCourseScheduleSort(schedules);
+        return Message.success();
     }
 
     /** 查询排课 */
@@ -342,8 +356,12 @@ public class TrainingController {
 
     @ApiOperation("专业课程执行计划导出")
     @PostMapping("/trainingCourse/export")
-    public void exportTrainingCourse(HttpServletResponse response, Long schemeId,Long subMajorId){
-       trainingService.exportTrainingCourse(response,schemeId,subMajorId);
+    public void exportTrainingCourse(
+            HttpServletResponse response,
+            @RequestParam(value = "schemeId", required = false) Long schemeId,
+            @RequestParam(value = "subMajorId", required = false) Long subMajorId,
+            @RequestParam(value = "directionId", required = false) Long directionId){
+       trainingService.exportTrainingCourse(response,schemeId,subMajorId,directionId);
     }
 
     @ApiOperation("培养方案绑定课程")

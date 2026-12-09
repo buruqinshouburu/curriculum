@@ -77,6 +77,11 @@ public class WorkOrderController {
         return DataSet.success(service.unreadCount());
     }
 
+    @GetMapping("/admin/pendingCount")
+    public DataSet<Long> adminPendingCount() {
+        return DataSet.success(service.pendingCount());
+    }
+
     @PutMapping("/{id}/read")
     public Message read(@PathVariable("id") long id, @RequestBody ReadRequest request) {
         service.read(id, request.replyVersion == null ? 0 : request.replyVersion);
