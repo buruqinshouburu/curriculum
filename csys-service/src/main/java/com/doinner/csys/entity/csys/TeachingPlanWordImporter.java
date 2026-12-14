@@ -868,14 +868,10 @@ public class TeachingPlanWordImporter {
                 current.setLearningMethod(reverseDictMulti(designImportCell(row, offset + 6, numbered), "sys_plan_learning_method", ctx, result, "六、达成设计"));
                 current.setHours(parseNumber(designImportCell(row, offset + 7, numbered), false, "知识目标学时", r + headerRow, result));
             }
-            TeachingPlanTargetDesign.KnowledgePointItem item = new TeachingPlanTargetDesign.KnowledgePointItem();
             String unitName = designImportCell(row, offset, numbered);
             String pointName = designImportCell(row, offset + 1, numbered);
-            item.setKnowledgeUnitName(unitName);
-            item.setKnowledgePointName(pointName);
-            matchKnowledgeUnit(item, unitName, ctx, result);
             if (points != null && (StringUtils.isNotBlank(unitName) || StringUtils.isNotBlank(pointName))) {
-                points.add(item);
+                points.addAll(matchKnowledgePoints(unitName, pointName, ctx, result));
             }
         }
         if (current != null) {
@@ -899,29 +895,205 @@ public class TeachingPlanWordImporter {
         }
     }
 
-    private void matchKnowledgeUnit(TeachingPlanTargetDesign.KnowledgePointItem item, String unitName,
-                                    ParseContext ctx, ParseResult result) {
-        if (StringUtils.isBlank(unitName) || ctx.knowledgeUnits == null) return;
+    /**
+     * 匹配课程知识单元与知识点。
+     * 支持 Word 将同一知识单元下的多个知识点合并写在一格（如「认识海洋科学、海洋概观、人类与海洋」），
+     * 按当前课程知识体系自动拆分绑定为多条 KnowledgePointItem，共用该行的目标/内容/教法/学法/学时。
+     */
+    private List<TeachingPlanTargetDesign.KnowledgePointItem> matchKnowledgePoints(
+            String unitName, String pointName, ParseContext ctx, ParseResult result) {
+        TeachingPlanTargetDesign.KnowledgePointItem rawItem = new TeachingPlanTargetDesign.KnowledgePointItem();
+        rawItem.setKnowledgeUnitName(unitName);
+        rawItem.setKnowledgePointName(pointName);
+        if (StringUtils.isBlank(unitName) || ctx.knowledgeUnits == null) {
+            return Collections.singletonList(rawItem);
+        }
         List<CourseKnowledgeUnitVo> units = ctx.knowledgeUnits.stream().filter(Objects::nonNull)
                 .filter(u -> key(unitName).equals(key(u.getName()))).collect(Collectors.toList());
         if (units.size() != 1) {
             result.issues.add(TeachingPlanImportIssueVo.warn("六、达成设计", unitName, "knowledgeUnit",
                     "无法唯一匹配课程知识单元「" + unitName + "」，保留原文。请核对课程知识体系，否则再次导出可能不显示该行"));
-            return;
+            return Collections.singletonList(rawItem);
         }
         CourseKnowledgeUnitVo unit = units.get(0);
-        item.setKnowledgeUnitId(unit.getId());
-        String point = item.getKnowledgePointName();
-        if (StringUtils.isBlank(point)) return;
-        List<CourseKnowledgePointVo> points = unit.getKnowledgePoints() == null ? Collections.emptyList()
-                : unit.getKnowledgePoints().stream().filter(Objects::nonNull)
-                .filter(p -> key(point).equals(key(p.getName()))).collect(Collectors.toList());
-        if (points.size() == 1) {
-            item.setKnowledgePointId(points.get(0).getId());
-        } else {
-            result.issues.add(TeachingPlanImportIssueVo.warn("六、达成设计", unitName, "knowledgePoint",
-                    "在「" + unitName + "」中无法唯一匹配知识点「" + point + "」，保留原文。再次导出可能不显示该行"));
+        rawItem.setKnowledgeUnitId(unit.getId());
+        if (StringUtils.isBlank(pointName)) {
+            return Collections.singletonList(rawItem);
         }
+        List<CourseKnowledgePointVo> unitPoints = unit.getKnowledgePoints() == null
+                ? Collections.emptyList()
+                : unit.getKnowledgePoints().stream()
+                        .filter(p -> p != null && StringUtils.isNotBlank(p.getName()))
+                        .collect(Collectors.toList());
+        // 1) 整格精确匹配优先（避免知识点本身含顿号时被误拆）
+        List<CourseKnowledgePointVo> exactMatches = unitPoints.stream()
+                .filter(p -> key(pointName).equals(key(p.getName()))).collect(Collectors.toList());
+        if (exactMatches.size() == 1) {
+            rawItem.setKnowledgePointId(exactMatches.get(0).getId());
+            return Collections.singletonList(rawItem);
+        }
+        if (exactMatches.size() > 1) {
+            result.issues.add(TeachingPlanImportIssueVo.warn("六、达成设计", unitName, "knowledgePoint",
+                    "在「" + unitName + "」中无法唯一匹配知识点「" + pointName + "」，保留原文。再次导出可能不显示该行"));
+            return Collections.singletonList(rawItem);
+        }
+
+        // 2) 收集该知识单元下名称唯一的候选知识点，按规范化长度降序排列（贪心最长前缀优先）
+        Map<String, List<CourseKnowledgePointVo>> byKey = new LinkedHashMap<>();
+        for (CourseKnowledgePointVo p : unitPoints) {
+            String k = key(p.getName());
+            if (!k.isEmpty()) {
+                byKey.computeIfAbsent(k, ignored -> new ArrayList<>()).add(p);
+            }
+        }
+        List<CourseKnowledgePointVo> uniqueCandidates = byKey.values().stream()
+                .filter(list -> list.size() == 1)
+                .map(list -> list.get(0))
+                .sorted((a, b) -> Integer.compare(key(b.getName()).length(), key(a.getName()).length()))
+                .collect(Collectors.toList());
+
+        List<TeachingPlanTargetDesign.KnowledgePointItem> matched = new ArrayList<>();
+        Set<Long> matchedIds = new HashSet<>();
+        List<String> unmatchedSegments = new ArrayList<>();
+        String remaining = pointName.trim();
+        while (!remaining.isEmpty()) {
+            remaining = stripKnowledgeLeading(remaining);
+            if (remaining.isEmpty()) {
+                break;
+            }
+            // 2a) 先尝试在段首贪心匹配完整知识点名称（兼容知识点自身包含顿号/逗号）
+            CourseKnowledgePointVo prefixHit = null;
+            int prefixConsumed = -1;
+            for (CourseKnowledgePointVo cand : uniqueCandidates) {
+                int end = matchKnowledgePrefix(remaining, cand.getName());
+                if (end > 0 && (end == remaining.length() || isDictDelimiter(remaining.charAt(end)))) {
+                    prefixHit = cand;
+                    prefixConsumed = end;
+                    break;
+                }
+            }
+            if (prefixHit != null) {
+                if (prefixHit.getId() == null || matchedIds.add(prefixHit.getId())) {
+                    matched.add(buildMatchedPointItem(unit, prefixHit));
+                }
+                remaining = remaining.substring(prefixConsumed);
+                continue;
+            }
+            // 2b) 按分隔符切出当前片段并尝试匹配
+            int delimIdx = indexOfDictDelimiter(remaining);
+            String segment = stripKnowledgeLeading(delimIdx < 0 ? remaining : remaining.substring(0, delimIdx)).trim();
+            remaining = delimIdx < 0 ? "" : remaining.substring(delimIdx + 1);
+            if (segment.isEmpty()) {
+                continue;
+            }
+            String segKey = key(segment);
+            CourseKnowledgePointVo exactSeg = uniqueCandidates.stream()
+                    .filter(c -> segKey.equals(key(c.getName())))
+                    .findFirst().orElse(null);
+            if (exactSeg != null) {
+                if (exactSeg.getId() == null || matchedIds.add(exactSeg.getId())) {
+                    matched.add(buildMatchedPointItem(unit, exactSeg));
+                }
+                continue;
+            }
+            // 2c) 兼容带动词前缀的片段（如「认识海洋科学」→ 唯一包含知识点「海洋科学」）
+            CourseKnowledgePointVo containedHit = findUniqueContainedKnowledgePoint(segKey, uniqueCandidates);
+            if (containedHit != null) {
+                if (containedHit.getId() == null || matchedIds.add(containedHit.getId())) {
+                    matched.add(buildMatchedPointItem(unit, containedHit));
+                }
+            } else {
+                unmatchedSegments.add(segment);
+            }
+        }
+
+        if (matched.isEmpty()) {
+            result.issues.add(TeachingPlanImportIssueVo.warn("六、达成设计", unitName, "knowledgePoint",
+                    "在「" + unitName + "」中无法唯一匹配知识点「" + pointName + "」，保留原文。再次导出可能不显示该行"));
+            return Collections.singletonList(rawItem);
+        }
+        for (String seg : unmatchedSegments) {
+            result.issues.add(TeachingPlanImportIssueVo.warn("六、达成设计", unitName, "knowledgePoint",
+                    "在「" + unitName + "」中无法唯一匹配知识点「" + seg + "」，其余 " + matched.size()
+                            + " 个知识点已自动拆分绑定，该项保留原文"));
+            TeachingPlanTargetDesign.KnowledgePointItem fallback = new TeachingPlanTargetDesign.KnowledgePointItem();
+            fallback.setKnowledgeUnitId(unit.getId());
+            fallback.setKnowledgeUnitName(unit.getName());
+            fallback.setKnowledgePointName(seg);
+            matched.add(fallback);
+        }
+        return matched;
+    }
+
+    private TeachingPlanTargetDesign.KnowledgePointItem buildMatchedPointItem(
+            CourseKnowledgeUnitVo unit, CourseKnowledgePointVo point) {
+        TeachingPlanTargetDesign.KnowledgePointItem item = new TeachingPlanTargetDesign.KnowledgePointItem();
+        item.setKnowledgeUnitId(unit.getId());
+        item.setKnowledgeUnitName(unit.getName());
+        item.setKnowledgePointId(point.getId());
+        item.setKnowledgePointName(point.getName());
+        return item;
+    }
+
+    /** 清理知识点前导分隔符与序号前缀（如 1. / 1、 / (1) / ①）。 */
+    private String stripKnowledgeLeading(String text) {
+        if (text == null) {
+            return "";
+        }
+        String s = text.replaceFirst("^[、,，;；\\r\\n\\s]+", "");
+        s = s.replaceFirst("^(?:\\d+[.．、)）]|[（(]\\d+[）)]|[①-⑳])\\s*", "");
+        return s.trim();
+    }
+
+    /** 忽略空白和全半角差异的前缀匹配，命中返回在 text 中消费的结束下标，否则返回 -1。 */
+    private int matchKnowledgePrefix(String text, String candidate) {
+        String candKey = key(candidate);
+        if (StringUtils.isBlank(text) || candKey.isEmpty()) {
+            return -1;
+        }
+        int ti = 0;
+        int ci = 0;
+        while (ci < candKey.length()) {
+            while (ti < text.length() && (Character.isWhitespace(text.charAt(ti)) || text.charAt(ti) == '\u00A0')) {
+                ti++;
+            }
+            if (ti >= text.length()) {
+                return -1;
+            }
+            String normChar = key(String.valueOf(text.charAt(ti)));
+            if (normChar.isEmpty()) {
+                ti++;
+                continue;
+            }
+            if (!candKey.startsWith(normChar, ci)) {
+                return -1;
+            }
+            ci += normChar.length();
+            ti++;
+        }
+        return ti;
+    }
+
+    /** 在同一单元的唯一候选中查找被 segKey 唯一包含的知识点（过滤被更长命中覆盖的子串，且限制多余前缀长度）。 */
+    private CourseKnowledgePointVo findUniqueContainedKnowledgePoint(
+            String segKey, List<CourseKnowledgePointVo> uniqueCandidates) {
+        if (segKey.length() < 2) {
+            return null;
+        }
+        List<CourseKnowledgePointVo> hits = new ArrayList<>();
+        for (CourseKnowledgePointVo cand : uniqueCandidates) {
+            String candKey = key(cand.getName());
+            if (candKey.length() < 2 || segKey.length() > candKey.length() + 6) {
+                continue;
+            }
+            if (segKey.contains(candKey)) {
+                boolean coveredByLonger = hits.stream().anyMatch(h -> key(h.getName()).contains(candKey));
+                if (!coveredByLonger) {
+                    hits.add(cand);
+                }
+            }
+        }
+        return hits.size() == 1 ? hits.get(0) : null;
     }
 
     private void parseAbilityQualityDesign(XWPFTable table, List<List<String>> grid, int headerRow,
@@ -1797,7 +1969,13 @@ public class TeachingPlanWordImporter {
             if (subs.length > 1) {
                 for (String sub : subs) {
                     if (StringUtils.isNotBlank(sub)) {
-                        expandedSubTokens.add(sub.trim());
+                        String trimmedSub = sub.trim();
+                        expandedSubTokens.add(trimmedSub);
+                        // 兼容末项带「等...」尾巴的复合字典（如「雨课堂等教育信息化手段等」→「雨课堂」）
+                        int etcIdx = trimmedSub.indexOf('等');
+                        if (etcIdx >= 2) {
+                            expandedSubTokens.add(trimmedSub.substring(0, etcIdx).trim());
+                        }
                     }
                 }
             }

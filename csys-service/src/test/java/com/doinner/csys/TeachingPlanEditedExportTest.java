@@ -551,6 +551,8 @@ class TeachingPlanEditedExportTest {
                 "讲授式、研讨式、翻转课堂等理论教学方法", "1");
         TeachingPlanWordImporter.putDict(ctx.dictLabelToValue, "sys_plan_teaching_method",
                 "实装实弹实操、模拟仿真、实验设计、现地教学、综合演练等实践教学方法", "2");
+        TeachingPlanWordImporter.putDict(ctx.dictLabelToValue, "sys_plan_teaching_method",
+                "线上线下、慕课、雨课堂等教育信息化手段等", "3");
 
         TeachingPlanWordImporter.ParseResult r1 = new TeachingPlanWordImporter.ParseResult();
         String full = ReflectionTestUtils.invokeMethod(importer, "reverseDictMulti",
@@ -560,9 +562,9 @@ class TeachingPlanEditedExportTest {
 
         TeachingPlanWordImporter.ParseResult r2 = new TeachingPlanWordImporter.ParseResult();
         String expanded = ReflectionTestUtils.invokeMethod(importer, "reverseDictMulti",
-                "讲授式、研讨式", "sys_plan_teaching_method", ctx, r2, "六、达成设计");
-        assertEquals("讲授式、研讨式", expanded);
-        assertTrue(r2.issues.isEmpty(), "前端拆分后的合法字典子项不应触发未匹配告警: " + r2.issues);
+                "讲授式、研讨式、翻转课堂、雨课堂", "sys_plan_teaching_method", ctx, r2, "六、达成设计");
+        assertEquals("讲授式、研讨式、翻转课堂、雨课堂", expanded);
+        assertTrue(r2.issues.isEmpty(), "前端拆分后的合法字典子项及末项去等前缀不应触发未匹配告警: " + r2.issues);
 
         TeachingPlanWordImporter.ParseResult r3 = new TeachingPlanWordImporter.ParseResult();
         String unknown = ReflectionTestUtils.invokeMethod(importer, "reverseDictMulti",
@@ -700,6 +702,96 @@ class TeachingPlanEditedExportTest {
         verify(mapper(TeachingPlanTargetDesignMapper.class)).insert(argThat(d ->
                 d.getSchemeId() == null && "了解海洋基本常识".equals(d.getObjectiveText())
                         && "绪论".equals(d.getContentText())));
+    }
+
+    @Test
+    void mergedKnowledgePointsSplitAndBindToCourseKnowledgeTree() throws Exception {
+        CourseKnowledgePointVo p1 = new CourseKnowledgePointVo();
+        p1.setId(101L);
+        p1.setName("海洋概观");
+        CourseKnowledgePointVo p2 = new CourseKnowledgePointVo();
+        p2.setId(102L);
+        p2.setName("海洋科学");
+        CourseKnowledgePointVo p3 = new CourseKnowledgePointVo();
+        p3.setId(103L);
+        p3.setName("人类与海洋");
+        CourseKnowledgeUnitVo u1 = new CourseKnowledgeUnitVo();
+        u1.setId(11L);
+        u1.setName("绪论");
+        u1.setKnowledgePoints(List.of(p1, p2, p3));
+
+        CourseKnowledgePointVo p4 = new CourseKnowledgePointVo();
+        p4.setId(201L);
+        p4.setName("海水的温度、盐度与密度");
+        CourseKnowledgePointVo p5 = new CourseKnowledgePointVo();
+        p5.setId(202L);
+        p5.setName("海水热学性质");
+        CourseKnowledgeUnitVo u2 = new CourseKnowledgeUnitVo();
+        u2.setId(12L);
+        u2.setName("海水性质");
+        u2.setKnowledgePoints(List.of(p4, p5));
+
+        IKnowledgeUnitService knowledge = (IKnowledgeUnitService) ReflectionTestUtils.getField(
+                service, "knowledgeUnitService");
+        when(knowledge.listByCourseId(1L)).thenReturn(List.of(u1, u2));
+
+        // 构造一个两行合并知识点的知识目标表：每行把多个知识点写在同一格
+        TeachingPlanWordImporter.ParseContext ctx = new TeachingPlanWordImporter.ParseContext();
+        ctx.expectedDocType = 1;
+        ctx.publicFoundation = true;
+        ctx.knowledgeUnits = List.of(u1, u2);
+
+        TeachingPlanWordImporter importer = new TeachingPlanWordImporter();
+        TeachingPlanWordImporter.ParseResult r1 = new TeachingPlanWordImporter.ParseResult();
+        @SuppressWarnings("unchecked")
+        List<TeachingPlanTargetDesign.KnowledgePointItem> split1 = ReflectionTestUtils.invokeMethod(
+                importer, "matchKnowledgePoints", "绪论", "认识海洋科学、海洋概观、人类与海洋", ctx, r1);
+        assertTrue(r1.issues.isEmpty(), "合并知识点应完整拆配且无告警: " + r1.issues);
+        assertEquals(List.of(102L, 101L, 103L), split1.stream()
+                .map(TeachingPlanTargetDesign.KnowledgePointItem::getKnowledgePointId).collect(Collectors.toList()));
+
+        // 知识点名称自身含顿号时，优先贪心匹配完整知识点，不误拆
+        TeachingPlanWordImporter.ParseResult r2 = new TeachingPlanWordImporter.ParseResult();
+        @SuppressWarnings("unchecked")
+        List<TeachingPlanTargetDesign.KnowledgePointItem> split2 = ReflectionTestUtils.invokeMethod(
+                importer, "matchKnowledgePoints", "海水性质", "海水的温度、盐度与密度、海水热学性质", ctx, r2);
+        assertTrue(r2.issues.isEmpty(), "含顿号知识点合并单元格应精确匹配且无告警: " + r2.issues);
+        assertEquals(List.of(201L, 202L), split2.stream()
+                .map(TeachingPlanTargetDesign.KnowledgePointItem::getKnowledgePointId).collect(Collectors.toList()));
+
+        // 部分匹配时：已匹配的正常绑定，仅对未匹配片段报 WARN
+        TeachingPlanWordImporter.ParseResult r3 = new TeachingPlanWordImporter.ParseResult();
+        @SuppressWarnings("unchecked")
+        List<TeachingPlanTargetDesign.KnowledgePointItem> split3 = ReflectionTestUtils.invokeMethod(
+                importer, "matchKnowledgePoints", "绪论", "海洋概观、未知扩展点", ctx, r3);
+        assertEquals(1, r3.issues.size());
+        assertEquals("WARN", r3.issues.get(0).getSeverity());
+        assertTrue(r3.issues.get(0).getMessage().contains("未知扩展点"));
+        assertTrue(split3.stream().anyMatch(it -> Long.valueOf(101L).equals(it.getKnowledgePointId())));
+
+        // 端到端验证：把导出表首行知识点改成合并写法后导入，整条设计绑定全部3个知识点且共享目标/学时
+        model.setKnowledgeUnits(List.of(u1));
+        TeachingPlanTargetDesign d = new TeachingPlanTargetDesign();
+        d.setDesignTypeName("知识目标");
+        d.setKnowledgeUnitId(11L);
+        d.setKnowledgePointId(101L);
+        d.setObjectiveText("了解海洋科学定义与特点");
+        d.setContentText("绪论");
+        d.setHours(new BigDecimal("4"));
+        model.setTargetDesigns(List.of(d));
+        TeachingPlanImportResultVo imported = roundTrip(1, 1, doc -> {
+            XWPFTable kt = table(doc, "知识单元");
+            edit(kt, 1, 1, "认识海洋科学、海洋概观、人类与海洋");
+        });
+        assertTrue(imported.getIssues().isEmpty(), "合并知识点端到端回导应无告警: " + imported.getIssues());
+        verify(mapper(TeachingPlanTargetDesignMapper.class)).insert(argThat(saved ->
+                "了解海洋科学定义与特点".equals(saved.getObjectiveText())
+                        && new BigDecimal("4").compareTo(saved.getHours()) == 0
+                        && saved.getKnowledgePoints() != null
+                        && saved.getKnowledgePoints().size() == 3
+                        && saved.getKnowledgePoints().stream()
+                                .map(TeachingPlanTargetDesign.KnowledgePointItem::getKnowledgePointId)
+                                .collect(Collectors.toSet()).equals(java.util.Set.of(101L, 102L, 103L))));
     }
 }
 
