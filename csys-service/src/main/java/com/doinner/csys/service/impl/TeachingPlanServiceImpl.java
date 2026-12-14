@@ -531,6 +531,28 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         return "4".equals(StringUtils.trimToEmpty(type));
     }
 
+    /** 是否为任选课程（与前端 isElectiveCourse 保持同口径：编码 '3' 或已翻译标签「任选」）。 */
+    private boolean isElectiveCourse(CourseVo course, TeachingPlanDetailVo detail) {
+        String[] candidates = {
+                course == null ? null : course.getCourseAttr(),
+                detail == null ? null : detail.getCourseAttr()
+        };
+        for (String raw : candidates) {
+            if (StringUtils.isBlank(raw)) {
+                continue;
+            }
+            List<String> tokens = Arrays.stream(raw.split("[,，、;；|]"))
+                    .map(String::trim)
+                    .filter(StringUtils::isNotBlank)
+                    .collect(Collectors.toList());
+            if (!tokens.isEmpty() && tokens.stream().allMatch(t -> "3".equals(t) || "任选".equals(t))) {
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
     /** 课程模块字段是否表示公共基础（等值、多值包含、或名称含「公共基础」）。 */
     private boolean isPublicFoundationCourseModuleValue(String courseModule) {
         if (StringUtils.isBlank(courseModule)) {
@@ -1188,15 +1210,25 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                     teachingPlanModuleService.listTargetDesign(planId, null, null);
             if (Objects.equals(m.getDocType(), CourseTeachingPlanGenerator.DOC_TYPE_COURSE)) {
                 if (!publicFoundation) {
-                    // 前端按当前引用方案顺序合并；未引用或空 scheme 的设计不显示。
+                    // 前端按当前引用方案顺序合并；未挂接培养方案的任选课与页面同口径，保留 scheme_id = null 的设计记录。
                     List<TeachingPlanTargetDesign> ordered = new ArrayList<>();
                     Set<Long> seenSchemes = new LinkedHashSet<>();
-                    if (ObjectUtils.isNotEmpty(schemes) && ObjectUtils.isNotEmpty(designs)) {
+                    if (ObjectUtils.isNotEmpty(schemes)) {
                         for (TeachingPlanSchemeVo scheme : schemes) {
-                            if (scheme == null || scheme.getSchemeId() == null || !seenSchemes.add(scheme.getSchemeId())) continue;
-                            for (TeachingPlanTargetDesign design : designs) {
-                                if (design != null && Objects.equals(scheme.getSchemeId(), design.getSchemeId())) ordered.add(design);
+                            if (scheme != null && scheme.getSchemeId() != null) {
+                                seenSchemes.add(scheme.getSchemeId());
                             }
+                        }
+                    }
+                    if (!seenSchemes.isEmpty() && ObjectUtils.isNotEmpty(designs)) {
+                        for (Long schemeId : seenSchemes) {
+                            for (TeachingPlanTargetDesign design : designs) {
+                                if (design != null && Objects.equals(schemeId, design.getSchemeId())) ordered.add(design);
+                            }
+                        }
+                    } else if (seenSchemes.isEmpty() && isElectiveCourse(course, detail) && ObjectUtils.isNotEmpty(designs)) {
+                        for (TeachingPlanTargetDesign design : designs) {
+                            if (design != null && design.getSchemeId() == null) ordered.add(design);
                         }
                     }
                     designs = ordered;
@@ -2445,6 +2477,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         }
         List<TeachingPlanSchemeVo> schemes = teachingPlanModuleService.listSchemes(courseId);
         ctx.schemes = schemes == null ? new ArrayList<>() : schemes;
+        ctx.allowNullScheme = ctx.publicFoundation || isElectiveCourse(course, null);
         if (Objects.equals(ctx.expectedDocType, CourseTeachingPlanGenerator.DOC_TYPE_COURSE)) {
             // 与生成教学计划使用同一棵源课程知识树。
             List<CourseKnowledgeUnitVo> units = knowledgeUnitService.listByCourseId(courseId);

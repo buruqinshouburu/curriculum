@@ -102,11 +102,18 @@ public class TeachingPlanWordImporter {
         public Map<String, String> dictLabelToValue = new HashMap<>();
         public List<TeachingPlanSchemeVo> schemes = new ArrayList<>();
         public boolean publicFoundation;
+        /** 允许未挂接培养方案时以 scheme_id = null 导入（如统设课、未引入方案的任选课）。 */
+        public boolean allowNullScheme;
         public List<CourseKnowledgeUnitVo> knowledgeUnits = new ArrayList<>();
         /** 课程 type 映射出的期望 docType，与实际类型不一致时拒绝导入 */
         public Integer expectedDocType;
         /** 覆盖已有计划时，未识别的正文表格可能导致旧模块被清空。 */
         public boolean replacingPlan;
+
+        public boolean isNullSchemeMode() {
+            return publicFoundation || (allowNullScheme && (schemes == null
+                    || schemes.stream().noneMatch(s -> s != null && s.getSchemeId() != null)));
+        }
     }
 
     /** 解析结果 */
@@ -495,7 +502,7 @@ public class TeachingPlanWordImporter {
         List<List<String>> grid = data.project("目标内容", "目标类型", "目标内容", "支撑毕业要求");
         if (grid.stream().skip(1).noneMatch(row -> StringUtils.isNotBlank(cell(row, 1)))) return;
         Long schemeId = resolveSchemeId(table, "四、课程目标与支撑毕业要求", schemeTitle, result, ctx);
-        if (!ctx.publicFoundation && schemeId == null) return;
+        if (!ctx.isNullSchemeMode() && schemeId == null) return;
 
         String lastType = "";
         for (int r = 1; r < grid.size(); r++) {
@@ -602,7 +609,7 @@ public class TeachingPlanWordImporter {
                         .collect(Collectors.toList());
             }
             if (matches.size() > 1 || (matches.isEmpty() && (link != null ||
-                    (!ctx.publicFoundation && resolvedTableSchemeId == null && ctx.schemes.size() != 1)))) {
+                    (!ctx.isNullSchemeMode() && resolvedTableSchemeId == null && ctx.schemes.size() != 1)))) {
                 result.issues.add(TeachingPlanImportIssueVo.error("考核评价", objectiveText, "objectiveId",
                         "无法唯一确定考核项对应的课程目标，请核对专业和目标内容"));
                 continue;
@@ -614,7 +621,7 @@ public class TeachingPlanWordImporter {
             }
             if (objective == null) {
                 objective = new ParsedObjective();
-                if (!ctx.publicFoundation) {
+                if (!ctx.isNullSchemeMode()) {
                     objective.objective.setSchemeId(resolvedTableSchemeId != null
                             ? resolvedTableSchemeId : ctx.schemes.get(0).getSchemeId());
                 }
@@ -662,6 +669,13 @@ public class TeachingPlanWordImporter {
             if (marked || !title.isEmpty()) {
                 result.issues.add(TeachingPlanImportIssueVo.error(section, schemeTitle, "schemeId",
                         "统设课程不能导入按专业区分的表格，请核对培养方案"));
+            }
+            return null;
+        }
+        if (ctx.isNullSchemeMode()) {
+            if (marked || !title.isEmpty()) {
+                result.issues.add(TeachingPlanImportIssueVo.error(section, schemeTitle, "schemeId",
+                        "当前课程未关联培养方案，不能导入按专业区分的表格，请核对培养方案"));
             }
             return null;
         }
@@ -797,7 +811,7 @@ public class TeachingPlanWordImporter {
 
     private void bindDesignScheme(XWPFTable table, int row, int column, TeachingPlanTargetDesign design,
                                   ParseResult result, ParseContext ctx) {
-        if (ctx.publicFoundation) return;
+        if (ctx.isNullSchemeMode()) return;
         String marker = bookmark(table, row, column, DESIGN_SCHEME_PREFIX);
         List<Long> ids = ctx.schemes.stream().filter(Objects::nonNull).map(TeachingPlanSchemeVo::getSchemeId)
                 .filter(Objects::nonNull).distinct().collect(Collectors.toCollection(ArrayList::new));
@@ -1237,7 +1251,7 @@ public class TeachingPlanWordImporter {
                                           ParseResult result, ParseContext ctx) {
         if (grid.stream().skip(1).noneMatch(row -> StringUtils.isNotBlank(cell(row, 0)))) return;
         Long schemeId = resolveSchemeId(table, "三、任务背景与目标", schemeTitle, result, ctx);
-        if (!ctx.publicFoundation && schemeId == null) return;
+        if (!ctx.isNullSchemeMode() && schemeId == null) return;
 
         for (int r = 1; r < grid.size(); r++) {
             List<String> row = grid.get(r);
@@ -1293,7 +1307,7 @@ public class TeachingPlanWordImporter {
                                            ParseResult result, ParseContext ctx) {
         if (grid.stream().skip(1).noneMatch(row -> StringUtils.isNotBlank(cell(row, 0)))) return;
         Long schemeId = resolveSchemeId(table, "二、训练目的与支撑毕业要求", schemeTitle, result, ctx);
-        if (!ctx.publicFoundation && schemeId == null) return;
+        if (!ctx.isNullSchemeMode() && schemeId == null) return;
 
         for (int r = 1; r < grid.size(); r++) {
             List<String> row = grid.get(r);

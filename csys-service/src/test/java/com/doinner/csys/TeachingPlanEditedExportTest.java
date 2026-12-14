@@ -599,5 +599,107 @@ class TeachingPlanEditedExportTest {
         assertEquals(List.of(11L, 12L), matched.stream().map(StandardGraduation::getId).collect(Collectors.toList()));
         assertTrue(issues.isEmpty(), "含换行和顿号的多条毕业要求应完整匹配且无告警: " + issues);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void unquotedElectiveCourseExportsAndImportsNullSchemeTargetDesigns() throws Exception {
+        ((Map<String, String>) ReflectionTestUtils.getField(service, "courseModuleDictionaryIdToNameMap"))
+                .put("test", "Test");
+        TeachingPlanModuleService modules = (TeachingPlanModuleService) ReflectionTestUtils.getField(
+                service, "teachingPlanModuleService");
+        when(modules.isPublicFoundationCourse(1L)).thenReturn(false);
+        when(modules.isGeneralSubjectModuleCourse(1L)).thenReturn(false);
+        when(modules.listSchemes(1L)).thenReturn(List.of());
+        course.setId(1L);
+        course.setName("海洋科普任选");
+        course.setType("1");
+        course.setCourseAttr("3");
+
+        CourseKnowledgePointVo kp = new CourseKnowledgePointVo();
+        kp.setId(12L);
+        kp.setName("海洋概观");
+        CourseKnowledgeUnitVo ku = new CourseKnowledgeUnitVo();
+        ku.setId(11L);
+        ku.setName("绪论");
+        ku.setKnowledgePoints(List.of(kp));
+        IKnowledgeUnitService knowledge = (IKnowledgeUnitService) ReflectionTestUtils.getField(
+                service, "knowledgeUnitService");
+        when(knowledge.listByCourseId(1L)).thenReturn(List.of(ku));
+
+        TeachingPlanTargetDesign validNullScheme = new TeachingPlanTargetDesign();
+        validNullScheme.setId(301L);
+        validNullScheme.setSchemeId(null);
+        validNullScheme.setDesignTypeCode("1");
+        validNullScheme.setDesignTypeName("知识目标");
+        validNullScheme.setKnowledgeUnitId(11L);
+        validNullScheme.setKnowledgeUnitName("绪论");
+        validNullScheme.setKnowledgePointId(12L);
+        validNullScheme.setKnowledgePointName("海洋概观");
+        validNullScheme.setObjectiveText("了解海洋基本常识");
+        validNullScheme.setContentText("绪论");
+        validNullScheme.setHours(new BigDecimal("2"));
+
+        TeachingPlanTargetDesign orphanSchemeDesign = new TeachingPlanTargetDesign();
+        orphanSchemeDesign.setId(302L);
+        orphanSchemeDesign.setSchemeId(247L);
+        orphanSchemeDesign.setDesignTypeCode("1");
+        orphanSchemeDesign.setDesignTypeName("知识目标");
+        orphanSchemeDesign.setObjectiveText("历史残留方案目标");
+
+        when(modules.listTargetDesign(70L, null, null)).thenReturn(List.of(validNullScheme, orphanSchemeDesign));
+        TeachingPlan plan = new TeachingPlan();
+        plan.setId(70L);
+        plan.setSourceCourseId(1L);
+        plan.setPlanType(1);
+        com.doinner.csys.domain.vo.TeachingPlanDetailVo detail = new com.doinner.csys.domain.vo.TeachingPlanDetailVo();
+        detail.setPublicFoundation(false);
+        detail.setCourseAttr("任选");
+
+        CourseTeachingPlanModel built = ReflectionTestUtils.invokeMethod(
+                service, "buildModel", course, plan, detail, 70L, List.of());
+        assertEquals(1, built.getTargetDesigns().size(), "未挂方案任选课应保留 scheme_id=null 的设计并过滤历史残留方案");
+        assertEquals("了解海洋基本常识", built.getTargetDesigns().get(0).getObjectiveText());
+
+        // 同步验证未挂方案任选课的 Word 导入闭环（04目标 + 06达成设计 + 08.2考核设计）
+        validNullScheme.setDesignTypeName("知识目标");
+        TeachingPlanObjective obj = new TeachingPlanObjective();
+        obj.setId(401L);
+        obj.setSchemeId(null);
+        obj.setObjectiveTypeName("知识目标");
+        obj.setContent("了解海洋基本常识");
+        obj.setWeight(BigDecimal.ONE);
+        CourseTeachingPlanModel.SchemeObjectiveGroup g = new CourseTeachingPlanModel.SchemeObjectiveGroup();
+        g.setSchemeId(null);
+        g.setObjectives(List.of(obj));
+        model.setSchemeObjectiveGroups(List.of(g));
+        model.setKnowledgeUnits(List.of(ku));
+        model.setTargetDesigns(List.of(validNullScheme));
+        TeachingPlanAssessment exam = new TeachingPlanAssessment();
+        exam.setId(501L);
+        exam.setAssessmentCategory(1);
+        exam.setAssessmentItem("期末考查");
+        exam.setWeight(BigDecimal.ONE);
+        model.setAssessments(List.of(exam));
+        TeachingPlanObjectiveAssessment oa = new TeachingPlanObjectiveAssessment();
+        oa.setObjectiveId(401L);
+        oa.setAssessmentId(501L);
+        oa.setAssessmentItem("期末考查");
+        oa.setWeight(BigDecimal.ONE);
+        model.setObjectiveAssessments(List.of(oa));
+
+        TeachingPlanImportResultVo imported = roundTrip(1, 1, doc -> {
+            XWPFTable knowledgeTable = table(doc, "知识单元");
+            assertEquals("了解海洋基本常识", knowledgeTable.getRow(1).getCell(2).getText());
+            assertEquals("绪论", knowledgeTable.getRow(1).getCell(3).getText());
+        });
+        assertTrue(imported.getIssues().isEmpty(), "未挂方案任选课回导不应产生错误或告警，实际: "
+                + imported.getIssues().stream().map(i -> i.getSeverity() + ":" + i.getField() + ":" + i.getMessage())
+                        .collect(Collectors.joining("; ")));
+        verify(mapper(TeachingPlanObjectiveMapper.class)).insert(argThat(o ->
+                o.getSchemeId() == null && "了解海洋基本常识".equals(o.getContent())));
+        verify(mapper(TeachingPlanTargetDesignMapper.class)).insert(argThat(d ->
+                d.getSchemeId() == null && "了解海洋基本常识".equals(d.getObjectiveText())
+                        && "绪论".equals(d.getContentText())));
+    }
 }
 
