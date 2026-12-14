@@ -1265,13 +1265,11 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
     }
 
     /**
-     * 第四节目标分组（数据驱动）：查 plan 下全部目标，按 scheme_id 分组。
-     * - 无目标：返回一个空组，渲染空表结构。
-     * - 公共基础（聚合 course_Module 全部为公共基础）：强制单组单表(无小标题)。
-     * - 仅 scheme_id 为空的目标：单组单表(无小标题)。
-     * - 含非空 scheme_id：每个 scheme_id 一组(多表)。null 组排最前(标题「通用」)，非 null 组按 schemes 列表顺序；
-     *   schemes 未覆盖的 scheme_id 兜底追加(标题「培养方案 {id}」)。
-     * 非公共基础时由目标数据 scheme_id 分布决定单组/多组。
+     * 第四节目标分组（数据驱动）：查 plan 下全部目标，按当前有效培养方案过滤并保序分组。
+     * - 无有效目标：返回一个空组，渲染空表结构。
+     * - 统设/公共基础：强制单组单表(无小标题)。
+     * - 非统设：仅导出当前课程仍挂接培养方案（schemes）对应的目标，忽略已解绑/删除方案的历史残留 scheme_id；
+     *   若当前有效方案均无目标且存在 scheme_id 为空的通用目标（如未引入培养方案的任选课），回退为单组单表。
      */
     private List<CourseTeachingPlanModel.SchemeObjectiveGroup> buildSchemeObjectiveGroups(
             Long planId, List<TeachingPlanSchemeVo> schemes, boolean unified) {
@@ -1315,27 +1313,16 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
             byScheme.computeIfAbsent(o.getSchemeId(), k -> new ArrayList<>()).add(o);
         }
-        // 只有实际保存了多个专业类的数据时才显示专业维度；单专业数据按普通单表导出。
-        boolean multi = byScheme.values().stream().filter(ObjectUtils::isNotEmpty).count() > 1;
-        // 排序：null 组最前；非 null 组按 schemes 列表顺序；schemes 未覆盖的兜底追加
-        List<Long> orderedSchemeIds = new ArrayList<>();
-        if (byScheme.containsKey(null)) {
-            orderedSchemeIds.add(null);
+        List<Long> orderedSchemeIds = resolveExportSchemeIds(byScheme.keySet(), schemes);
+        if (orderedSchemeIds.isEmpty()) {
+            CourseTeachingPlanModel.SchemeObjectiveGroup g =
+                    new CourseTeachingPlanModel.SchemeObjectiveGroup();
+            g.setObjectives(new ArrayList<>());
+            g.setObjectiveRefMap(new HashMap<>());
+            groups.add(g);
+            return groups;
         }
-        if (schemes != null) {
-            for (TeachingPlanSchemeVo s : schemes) {
-                if (s != null && s.getSchemeId() != null
-                        && byScheme.containsKey(s.getSchemeId())
-                        && !orderedSchemeIds.contains(s.getSchemeId())) {
-                    orderedSchemeIds.add(s.getSchemeId());
-                }
-            }
-        }
-        for (Long sid : byScheme.keySet()) {
-            if (sid != null && !orderedSchemeIds.contains(sid)) {
-                orderedSchemeIds.add(sid);
-            }
-        }
+        boolean multi = orderedSchemeIds.size() > 1;
         for (Long sid : orderedSchemeIds) {
             List<TeachingPlanObjective> objs = byScheme.get(sid);
             CourseTeachingPlanModel.SchemeObjectiveGroup g =
@@ -1364,12 +1351,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
     }
 
     /**
-     * 实验课程任务背景分组（数据驱动）：查 plan 下全部任务背景，按 scheme_id 分组。
-     * 策略与 {@link #buildSchemeObjectiveGroups} 一致：
-     * - 无任务背景：返回一个空组，渲染空表结构。
-     * - 仅 scheme_id 为空：单组单表(无小标题)。
-     * - 含非空 scheme_id：每个 scheme_id 一组(多表)。null 组排最前(标题「通用」)，非 null 组按 schemes 列表顺序；
-     *   schemes 未覆盖的 scheme_id 兜底追加(标题「培养方案 {id}」)。
+     * 实验课程任务背景分组（数据驱动）：查 plan 下全部任务背景，按当前有效培养方案过滤并保序分组。
      */
     private List<CourseTeachingPlanModel.SchemeTaskBackgroundGroup> buildSchemeTaskBackgroundGroups(
             Long planId, List<TeachingPlanSchemeVo> schemes) {
@@ -1416,27 +1398,16 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
             byScheme.computeIfAbsent(tb.getSchemeId(), k -> new ArrayList<>()).add(tb);
         }
-        // 是否多组：存在任一非空 scheme_id
-        boolean multi = byScheme.keySet().stream().anyMatch(Objects::nonNull);
-        // 排序：null 组最前；非 null 组按 schemes 列表顺序；schemes 未覆盖的兜底追加
-        List<Long> orderedSchemeIds = new ArrayList<>();
-        if (byScheme.containsKey(null)) {
-            orderedSchemeIds.add(null);
+        List<Long> orderedSchemeIds = resolveExportSchemeIds(byScheme.keySet(), schemes);
+        if (orderedSchemeIds.isEmpty()) {
+            CourseTeachingPlanModel.SchemeTaskBackgroundGroup g =
+                    new CourseTeachingPlanModel.SchemeTaskBackgroundGroup();
+            g.setTaskBackgrounds(new ArrayList<>());
+            g.setTaskBackgroundRefMap(new HashMap<>());
+            groups.add(g);
+            return groups;
         }
-        if (schemes != null) {
-            for (TeachingPlanSchemeVo s : schemes) {
-                if (s != null && s.getSchemeId() != null
-                        && byScheme.containsKey(s.getSchemeId())
-                        && !orderedSchemeIds.contains(s.getSchemeId())) {
-                    orderedSchemeIds.add(s.getSchemeId());
-                }
-            }
-        }
-        for (Long sid : byScheme.keySet()) {
-            if (sid != null && !orderedSchemeIds.contains(sid)) {
-                orderedSchemeIds.add(sid);
-            }
-        }
+        boolean multi = orderedSchemeIds.size() > 1;
         for (Long sid : orderedSchemeIds) {
             List<TeachingPlanTaskBackground> taskBackgrounds = byScheme.get(sid);
             CourseTeachingPlanModel.SchemeTaskBackgroundGroup g =
@@ -1466,14 +1437,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
     }
 
     /**
-     * 实践训练课目训练目的分组（数据驱动）：查 plan 下全部训练目的，按 scheme_id 分组。
-     * 策略与 {@link #buildSchemeTaskBackgroundGroups} 一致：
-     * - 无训练目的：返回一个空组，渲染空表结构。
-     * - 通识通用（聚合 location 均∈{1,2,3,9}）：强制单组单表(无小标题)，不按培养方案区分，
-     *   兼容历史数据仍带 scheme_id 的场景（合并进单组，标题不显示）。
-     * - 仅 scheme_id 为空：单组单表(无小标题)。
-     * - 含非空 scheme_id：每个 scheme_id 一组(多表)。null 组排最前(标题「通用」)，非 null 组按 schemes 列表顺序；
-     *   schemes 未覆盖的 scheme_id 兜底追加(标题「培养方案 {id}」)。
+     * 实践训练课目训练目的分组（数据驱动）：查 plan 下全部训练目的，按当前有效培养方案过滤并保序分组。
      */
     private List<CourseTeachingPlanModel.SchemeTrainingPurposeGroup> buildSchemeTrainingPurposeGroups(
             Long planId, List<TeachingPlanSchemeVo> schemes) {
@@ -1519,27 +1483,16 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
             byScheme.computeIfAbsent(p.getSchemeId(), k -> new ArrayList<>()).add(p);
         }
-        // 是否多组：存在任一非空 scheme_id
-        boolean multi = byScheme.keySet().stream().anyMatch(Objects::nonNull);
-        // 排序：null 组最前；非 null 组按 schemes 列表顺序；schemes 未覆盖的兜底追加
-        List<Long> orderedSchemeIds = new ArrayList<>();
-        if (byScheme.containsKey(null)) {
-            orderedSchemeIds.add(null);
+        List<Long> orderedSchemeIds = resolveExportSchemeIds(byScheme.keySet(), schemes);
+        if (orderedSchemeIds.isEmpty()) {
+            CourseTeachingPlanModel.SchemeTrainingPurposeGroup g =
+                    new CourseTeachingPlanModel.SchemeTrainingPurposeGroup();
+            g.setPurposes(new ArrayList<>());
+            g.setPurposeRefMap(new HashMap<>());
+            groups.add(g);
+            return groups;
         }
-        if (schemes != null) {
-            for (TeachingPlanSchemeVo s : schemes) {
-                if (s != null && s.getSchemeId() != null
-                        && byScheme.containsKey(s.getSchemeId())
-                        && !orderedSchemeIds.contains(s.getSchemeId())) {
-                    orderedSchemeIds.add(s.getSchemeId());
-                }
-            }
-        }
-        for (Long sid : byScheme.keySet()) {
-            if (sid != null && !orderedSchemeIds.contains(sid)) {
-                orderedSchemeIds.add(sid);
-            }
-        }
+        boolean multi = orderedSchemeIds.size() > 1;
         for (Long sid : orderedSchemeIds) {
             List<TeachingPlanTrainingPurpose> purposes = byScheme.get(sid);
             CourseTeachingPlanModel.SchemeTrainingPurposeGroup g =
@@ -1566,6 +1519,31 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             groups.add(g);
         }
         return groups;
+    }
+
+    /**
+     * 按当前课程有效培养方案顺序筛选待导出分组：
+     * - 仅保留当前仍挂接的培养方案（schemes），忽略已解绑/删除方案的历史残留 scheme_id；
+     * - 若当前有效方案均无记录且存在 scheme_id 为空的通用记录（如未引入培养方案的任选课），回退为单组 null。
+     */
+    private List<Long> resolveExportSchemeIds(Set<Long> existingSchemeIds, List<TeachingPlanSchemeVo> schemes) {
+        List<Long> ordered = new ArrayList<>();
+        if (existingSchemeIds == null || existingSchemeIds.isEmpty()) {
+            return ordered;
+        }
+        if (schemes != null) {
+            for (TeachingPlanSchemeVo s : schemes) {
+                if (s != null && s.getSchemeId() != null
+                        && existingSchemeIds.contains(s.getSchemeId())
+                        && !ordered.contains(s.getSchemeId())) {
+                    ordered.add(s.getSchemeId());
+                }
+            }
+        }
+        if (ordered.isEmpty() && existingSchemeIds.contains(null)) {
+            ordered.add(null);
+        }
+        return ordered;
     }
 
     /** 按 schemeId 在 schemes 列表中匹配培养方案小标题；未匹配兜底「培养方案 {id}」。 */
@@ -3162,7 +3140,10 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         }
         List<String> candidates = new ArrayList<>(nameMap.keySet());
         candidates.removeIf(c -> c == null || StringUtils.isBlank(c));
-        candidates.sort((a, b) -> b.length() - a.length());
+        candidates.sort((a, b) -> {
+            int cmp = Integer.compare(b.replaceAll("\\s+", "").length(), a.replaceAll("\\s+", "").length());
+            return cmp != 0 ? cmp : Integer.compare(b.length(), a.length());
+        });
         String remaining = raw == null ? "" : raw;
         List<StandardGraduation> result = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
@@ -3175,7 +3156,8 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
             boolean matched = false;
             for (String cand : candidates) {
-                if (cur.startsWith(cand)) {
+                int consumed = cur.startsWith(cand) ? cand.length() : matchPrefixIgnoringWhitespace(cur, cand);
+                if (consumed > 0) {
                     List<StandardGraduation> list = nameMap.get(cand);
                     if (ObjectUtils.isEmpty(list)) {
                         continue;
@@ -3192,7 +3174,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                         }
                         result.add(g);
                     }
-                    remaining = cur.substring(cand.length());
+                    remaining = cur.substring(consumed);
                     matched = true;
                     break;
                 }
@@ -3331,6 +3313,36 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         List<String> sample = names.stream().distinct()
                 .filter(StringUtils::isNotBlank).limit(3).collect(Collectors.toList());
         return "（候选共 " + names.size() + " 条，如：" + String.join("、", sample) + "）";
+    }
+
+    /**
+     * 忽略空白差异（\r\n vs \n、空格、不间断空格）的前缀匹配。
+     * 命中时返回在 text 中消费的结束下标，否则返回 -1。
+     */
+    private int matchPrefixIgnoringWhitespace(String text, String candidate) {
+        if (StringUtils.isBlank(text) || StringUtils.isBlank(candidate)) {
+            return -1;
+        }
+        int ti = 0;
+        int ci = 0;
+        int tLen = text.length();
+        int cLen = candidate.length();
+        while (ci < cLen) {
+            char cc = candidate.charAt(ci);
+            if (Character.isWhitespace(cc) || cc == '\u00A0') {
+                ci++;
+                continue;
+            }
+            while (ti < tLen && (Character.isWhitespace(text.charAt(ti)) || text.charAt(ti) == '\u00A0')) {
+                ti++;
+            }
+            if (ti >= tLen || text.charAt(ti) != cc) {
+                return -1;
+            }
+            ti++;
+            ci++;
+        }
+        return ti;
     }
 
     /** 跳过原文中当前未匹配段（到下一个分隔符为止），返回剩余待匹配文本；无后续分隔符时返回空串。 */

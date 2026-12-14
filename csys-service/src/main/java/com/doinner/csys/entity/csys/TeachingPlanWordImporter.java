@@ -35,10 +35,12 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -261,13 +263,21 @@ public class TeachingPlanWordImporter {
                     pendingSchemeTitle = null;
                     continue;
                 }
-                if (isH2(text, p) || isSchemeSubtitle(section, text, p)) {
+                if (H2_PAREN.matcher(key(text)).matches()) {
                     flushOverviewSection(result, pendingSectionTitle, pendingSectionBody);
                     pendingSectionTitle = null;
                     pendingSectionBody.setLength(0);
-                    // 目标/任务背景/训练目的节下的方案小标题，或 六节下的（一）（二）（三）
+                    subSection = key(text);
+                    pendingSchemeTitle = null;
+                    continue;
+                }
+                if (isH2(text, p) || isSchemeSubtitle(section, subSection, text, p)) {
+                    flushOverviewSection(result, pendingSectionTitle, pendingSectionBody);
+                    pendingSectionTitle = null;
+                    pendingSectionBody.setLength(0);
+                    // 目标/任务背景/训练目的节或第八节（二）课程目标达成考核评价设计下的方案小标题
                     if (section.contains("目标与支撑毕业要求") || section.contains("任务背景")
-                            || section.contains("训练目的")) {
+                            || section.contains("训练目的") || isObjectiveAssessmentSubSection(section, subSection)) {
                         pendingSchemeTitle = text;
                     } else {
                         subSection = key(text);
@@ -302,9 +312,9 @@ public class TeachingPlanWordImporter {
                         section + " 第" + (++tableNumber) + "张表", result.issues);
                 if (data.rows.isEmpty()) continue;
                 dispatchTable(section, subSection, pendingSchemeTitle, table, data, result, ctx);
-                // 方案小标题只作用于紧随其后的目标/任务背景表（含 type2 训练目的节，保持对称清理）
+                // 方案小标题只作用于紧随其后的目标/任务背景/训练目的/课程目标达成考核表
                 if (section.contains("目标与支撑毕业要求") || section.contains("任务背景")
-                        || section.contains("训练目的")) {
+                        || section.contains("训练目的") || isObjectiveAssessmentSubSection(section, subSection)) {
                     pendingSchemeTitle = null;
                 }
             }
@@ -349,7 +359,7 @@ public class TeachingPlanWordImporter {
         // 课程目标达成考核评价设计：课程目标 | 过程性/终结性考核占比 | 课程目标权重 | 考核评价内容
         if (header.contains("课程目标") && header.contains("课程目标权重")
                 && header.contains("考核评价内容")) {
-            parseObjectiveAssessmentDesign(table, grid, data.offset, result, ctx);
+            parseObjectiveAssessmentDesign(table, grid, data.offset, schemeTitle, result, ctx);
             return;
         }
         // 教学内容 type1
@@ -532,10 +542,27 @@ public class TeachingPlanWordImporter {
                 .map(n -> n.substring(prefix.length())).findFirst().orElse(null);
     }
 
-    private void parseObjectiveAssessmentDesign(XWPFTable table, List<List<String>> grid, int offset, ParseResult result, ParseContext ctx) {
+    private void parseObjectiveAssessmentDesign(XWPFTable table, List<List<String>> grid, int offset,
+                                                String schemeTitle, ParseResult result, ParseContext ctx) {
         if (grid.size() < 2) {
             return;
         }
+        var properties = table.getCTTbl().getTblPr();
+        String caption = properties != null && properties.isSetTblCaption() ? properties.getTblCaption().getVal() : null;
+        boolean hasSchemeContext = StringUtils.startsWith(caption, SCHEME_PREFIX) || StringUtils.isNotBlank(schemeTitle);
+        Long tableSchemeId = null;
+        if (hasSchemeContext && !ctx.publicFoundation) {
+            tableSchemeId = resolveSchemeId(table, "八、考核评价", schemeTitle, result, ctx);
+            if (tableSchemeId == null) {
+                return;
+            }
+        }
+        final Long resolvedTableSchemeId = tableSchemeId;
+        List<ParsedObjective> candidateObjectives = resolvedTableSchemeId != null
+                ? result.objectives.stream()
+                        .filter(o -> Objects.equals(resolvedTableSchemeId, o.objective.getSchemeId()))
+                        .collect(Collectors.toList())
+                : result.objectives;
         List<String> headerRow = grid.get(0);
         List<String> itemRow = grid.size() > 1 ? grid.get(1) : Collections.emptyList();
         int firstDataColumn = 1;
@@ -562,18 +589,20 @@ public class TeachingPlanWordImporter {
                 continue;
             }
             String link = bookmark(table, r + offset, 0, "CsysRef_");
-            // 只改主表文案时，按文档内的唯一书签关联，不要求两张表同步改名。
-            List<ParsedObjective> matches = result.objectives.stream()
+            // 只改主表文案时，按文档内的唯一书签关联，不要求两张表同步改名；按方案分表时仅在当前方案内匹配。
+            List<ParsedObjective> matches = candidateObjectives.stream()
                     .filter(o -> link != null ? link.equals(o.documentKey)
                             : key(objectiveText).equals(key(o.objective.getContent())))
                     .collect(Collectors.toList());
             if (link != null && matches.isEmpty()) {
-                // 部分编辑器重写单元格时移除书签，只回退到无书签且文字唯一的目标。
-                matches = result.objectives.stream().filter(o -> o.documentKey == null
-                        && key(objectiveText).equals(key(o.objective.getContent()))).collect(Collectors.toList());
+                // 部分编辑器重写单元格时移除书签：已定方案时可在方案内按文字唯一回退，未定方案时仅回退无书签目标。
+                matches = candidateObjectives.stream()
+                        .filter(o -> (o.documentKey == null || resolvedTableSchemeId != null)
+                                && key(objectiveText).equals(key(o.objective.getContent())))
+                        .collect(Collectors.toList());
             }
             if (matches.size() > 1 || (matches.isEmpty() && (link != null ||
-                    (!ctx.publicFoundation && ctx.schemes.size() != 1)))) {
+                    (!ctx.publicFoundation && resolvedTableSchemeId == null && ctx.schemes.size() != 1)))) {
                 result.issues.add(TeachingPlanImportIssueVo.error("考核评价", objectiveText, "objectiveId",
                         "无法唯一确定考核项对应的课程目标，请核对专业和目标内容"));
                 continue;
@@ -585,7 +614,10 @@ public class TeachingPlanWordImporter {
             }
             if (objective == null) {
                 objective = new ParsedObjective();
-                if (!ctx.publicFoundation) objective.objective.setSchemeId(ctx.schemes.get(0).getSchemeId());
+                if (!ctx.publicFoundation) {
+                    objective.objective.setSchemeId(resolvedTableSchemeId != null
+                            ? resolvedTableSchemeId : ctx.schemes.get(0).getSchemeId());
+                }
                 objective.objective.setContent(objectiveText);
                 objective.objective.setSourceMode(2);
                 objective.objective.setSort(result.objectives.size() + 1);
@@ -602,6 +634,9 @@ public class TeachingPlanWordImporter {
                 relation.assessmentItem = itemIndex < assessmentItems.size()
                         ? assessmentItems.get(itemIndex) : "";
                 String examKey = bookmark(table, 1 + offset, c, "CsysExamRef_");
+                if (examKey != null && examKey.contains("_")) {
+                    examKey = examKey.substring(0, examKey.indexOf('_'));
+                }
                 relation.assessment = result.assessmentKeys.get(examKey);
                 if (relation.assessment != null && !Objects.equals(relation.assessmentItem, relation.assessment.getAssessmentItem())) {
                     relation.assessmentItem = relation.assessment.getAssessmentItem();
@@ -1618,17 +1653,26 @@ public class TeachingPlanWordImporter {
         return style != null && (style.contains("Heading2") || "2".equals(style));
     }
 
+    private boolean isObjectiveAssessmentSubSection(String section, String subSection) {
+        return section != null && section.contains("考核评价")
+                && subSection != null && (subSection.contains("课程目标达成") || subSection.contains("目标达成"));
+    }
+
     /**
-     * 第四节下、非 H1 的短段落视作培养方案小标题（导出用 h2 写 schemeName（version））。
-     * 实验课程「任务背景与目标」节同策略（第三节任务背景按培养方案分组，可多条）。
+     * 第四节/实验课任务背景/实践训练课目训练目的/第八节（二）课程目标达成考核评价设计下、
+     * 非 H1 的短段落（或 h3）视作培养方案小标题（导出写 schemeName（version））。
      */
-    private boolean isSchemeSubtitle(String section, String text, XWPFParagraph p) {
+    private boolean isSchemeSubtitle(String section, String subSection, String text, XWPFParagraph p) {
+        boolean inObjectiveAssessment = isObjectiveAssessmentSubSection(section, subSection);
         if (section == null || (!section.contains("目标与支撑毕业要求") && !section.contains("任务背景")
-                && !section.contains("训练目的"))) {
+                && !section.contains("训练目的") && !inObjectiveAssessment)) {
             return false;
         }
         if (isH1(text, p) || H2_PAREN.matcher(key(text)).matches()) {
             return false;
+        }
+        if (inObjectiveAssessment && isH3(p)) {
+            return true;
         }
         // 含句读的段落视为正文说明，避免污染方案小标题导致整组目标被跳过
         if (text.contains("。") || text.contains("；") || text.contains("！") || text.contains("？")) {
@@ -1724,22 +1768,98 @@ public class TeachingPlanWordImporter {
         if (StringUtils.isBlank(labels)) {
             return labels;
         }
-        String[] parts = labels.split("[、,，;；\\r\\n]");
+        List<String> dictLabelList = dictLabels(ctx, dictType);
+        // 1) 按完整字典标签长度降序，优先贪心匹配含顿号/逗号的复合字典标签（如「讲授式、研讨式、翻转课堂等理论教学方法」）
+        List<String> sortedLabels = dictLabelList.stream()
+                .filter(StringUtils::isNotBlank)
+                .distinct()
+                .sorted((a, b) -> Integer.compare(b.length(), a.length()))
+                .collect(Collectors.toList());
+        // 2) 前端 expandDelimitedDictionaryOptions 会把含分隔符的复合字典标签拆分后以子项文本存库，
+        //    识别合法拆分子项与已有字典编码，避免把系统内合法选项误报为未匹配 WARN。
+        Set<String> expandedSubTokens = new HashSet<>();
+        for (String dl : sortedLabels) {
+            String[] subs = dl.split("[、,，;；\\r\\n]");
+            if (subs.length > 1) {
+                for (String sub : subs) {
+                    if (StringUtils.isNotBlank(sub)) {
+                        expandedSubTokens.add(sub.trim());
+                    }
+                }
+            }
+        }
+        Set<String> dictValues = dictValues(ctx, dictType);
         List<String> out = new ArrayList<>();
-        for (String p : parts) {
-            if (StringUtils.isBlank(p)) {
+        String remaining = labels.trim();
+        while (!remaining.isEmpty()) {
+            remaining = remaining.replaceFirst("^[、,，;；\\r\\n\\s]+", "");
+            if (remaining.isEmpty()) {
+                break;
+            }
+            String matchedFullLabel = null;
+            for (String candidate : sortedLabels) {
+                if (remaining.startsWith(candidate)) {
+                    int end = candidate.length();
+                    if (end == remaining.length() || isDictDelimiter(remaining.charAt(end))) {
+                        matchedFullLabel = candidate;
+                        break;
+                    }
+                }
+            }
+            if (matchedFullLabel != null) {
+                out.add(reverseDict(matchedFullLabel, dictType, ctx));
+                remaining = remaining.substring(matchedFullLabel.length());
                 continue;
             }
-            String code = reverseDict(p.trim(), dictType, ctx);
-            if (code.equals(p.trim()) && ctx.dictLabelToValue != null
-                    && !ctx.dictLabelToValue.containsKey(dictType + "#" + p.trim())) {
-                result.issues.add(TeachingPlanImportIssueVo.warn(section, p.trim(), dictType,
-                        "字典「" + dictType + "」中无标签「" + p.trim() + "」" + candidateContext(dictLabels(ctx, dictType))
-                                + "；已保留原文（导出仍可原样显示，但无法按字典统计/过滤）。请先在字典维护中新增该标签，或改用已有标签"));
+            int delimIdx = indexOfDictDelimiter(remaining);
+            String token = (delimIdx < 0 ? remaining : remaining.substring(0, delimIdx)).trim();
+            remaining = delimIdx < 0 ? "" : remaining.substring(delimIdx + 1);
+            if (token.isEmpty()) {
+                continue;
             }
-            out.add(code);
+            String code = reverseDict(token, dictType, ctx);
+            if (!code.equals(token) || (ctx != null && ctx.dictLabelToValue != null
+                    && ctx.dictLabelToValue.containsKey(dictType + "#" + token))) {
+                out.add(code);
+            } else if (expandedSubTokens.contains(token) || dictValues.contains(token)) {
+                out.add(token);
+            } else {
+                if (ctx != null && ctx.dictLabelToValue != null) {
+                    result.issues.add(TeachingPlanImportIssueVo.warn(section, token, dictType,
+                            "字典「" + dictType + "」中无标签「" + token + "」" + candidateContext(dictLabelList)
+                                    + "；已保留原文（导出仍可原样显示，但无法按字典统计/过滤）。请先在字典维护中新增该标签，或改用已有标签"));
+                }
+                out.add(token);
+            }
         }
         return String.join("、", out);
+    }
+
+    private boolean isDictDelimiter(char ch) {
+        return ch == '、' || ch == ',' || ch == '，' || ch == ';' || ch == '；' || ch == '\r' || ch == '\n';
+    }
+
+    private int indexOfDictDelimiter(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (isDictDelimiter(s.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private Set<String> dictValues(ParseContext ctx, String dictType) {
+        Set<String> values = new HashSet<>();
+        if (ctx == null || ctx.dictLabelToValue == null) {
+            return values;
+        }
+        String prefix = dictType + "#";
+        for (Map.Entry<String, String> entry : ctx.dictLabelToValue.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().startsWith(prefix) && StringUtils.isNotBlank(entry.getValue())) {
+                values.add(entry.getValue().trim());
+            }
+        }
+        return values;
     }
 
     /** 指定字典类型下的全部标签（按导入时预填的 label→value 索引取）。 */

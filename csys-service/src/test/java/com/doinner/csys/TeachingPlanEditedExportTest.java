@@ -9,9 +9,11 @@ import com.doinner.csys.domain.vo.CourseVo;
 import com.doinner.csys.domain.vo.CourseKnowledgeUnitVo;
 import com.doinner.csys.domain.vo.CourseKnowledgePointVo;
 import com.doinner.csys.domain.vo.TeachingPlanSchemeVo;
+import com.doinner.csys.domain.vo.TeachingPlanImportIssueVo;
 import com.doinner.csys.domain.vo.TeachingPlanImportPreviewVo;
 import com.doinner.csys.domain.vo.TeachingPlanImportResultVo;
 import com.doinner.csys.entity.csys.CourseTeachingPlanGenerator;
+import com.doinner.csys.entity.csys.TeachingPlanWordImporter;
 import com.doinner.csys.entity.csys.model.CourseTeachingPlanModel;
 import com.doinner.csys.permission.CoursePermissionService;
 import com.doinner.csys.service.IKnowledgeUnitService;
@@ -327,6 +329,275 @@ class TeachingPlanEditedExportTest {
                 && "答辩".equals(s.getRequirement())));
         verify(mapper(TeachingPlanAssessmentMapper.class)).insert(argThat(a -> "报告".equals(a.getAssessmentItem())
                 && a.getOutcomeType().equals(1) && a.getWeight().compareTo(BigDecimal.ONE) == 0));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void exportSchemeGroupsExcludeHistoricalUnquotedSchemeIds() {
+        TeachingPlanSchemeVo s1 = new TeachingPlanSchemeVo();
+        s1.setSchemeId(30L);
+        s1.setSchemeName("2026海洋科学类培养方案");
+        s1.setSchemeVersion("2026");
+        TeachingPlanSchemeVo s2 = new TeachingPlanSchemeVo();
+        s2.setSchemeId(40L);
+        s2.setSchemeName("2026大气科学类培养方案");
+        s2.setSchemeVersion("2026");
+        List<TeachingPlanSchemeVo> validSchemes = List.of(s1, s2);
+
+        TeachingPlanObjective obj1 = new TeachingPlanObjective();
+        obj1.setId(1L);
+        obj1.setSchemeId(30L);
+        obj1.setContent("海洋目标");
+        TeachingPlanObjective obj2 = new TeachingPlanObjective();
+        obj2.setId(2L);
+        obj2.setSchemeId(40L);
+        obj2.setContent("大气目标");
+        TeachingPlanObjective orphanObj = new TeachingPlanObjective();
+        orphanObj.setId(3L);
+        orphanObj.setSchemeId(247L);
+        orphanObj.setContent("历史方案247残留目标");
+        TeachingPlanObjective nullObj = new TeachingPlanObjective();
+        nullObj.setId(4L);
+        nullObj.setSchemeId(null);
+        nullObj.setContent("历史空方案目标");
+        when(mapper(TeachingPlanObjectiveMapper.class).selectByPlanAndScheme(379L, null, false))
+                .thenReturn(List.of(obj1, obj2, orphanObj, nullObj));
+
+        List<CourseTeachingPlanModel.SchemeObjectiveGroup> objGroups = ReflectionTestUtils.invokeMethod(
+                service, "buildSchemeObjectiveGroups", 379L, validSchemes, false);
+        assertEquals(List.of(30L, 40L), objGroups.stream()
+                .map(CourseTeachingPlanModel.SchemeObjectiveGroup::getSchemeId).collect(Collectors.toList()));
+        assertEquals(List.of("2026海洋科学类培养方案（2026）", "2026大气科学类培养方案（2026）"), objGroups.stream()
+                .map(CourseTeachingPlanModel.SchemeObjectiveGroup::getSchemeTitle).collect(Collectors.toList()));
+
+        // 未引入任何培养方案的任选课仍保留单组 null，过滤非空历史残留 schemeId
+        List<CourseTeachingPlanModel.SchemeObjectiveGroup> unquotedGroups = ReflectionTestUtils.invokeMethod(
+                service, "buildSchemeObjectiveGroups", 379L, List.of(), false);
+        assertEquals(1, unquotedGroups.size());
+        assertNull(unquotedGroups.get(0).getSchemeId());
+        assertNull(unquotedGroups.get(0).getSchemeTitle());
+        assertEquals(1, unquotedGroups.get(0).getObjectives().size());
+
+        // 实验课任务背景与实践训练课目训练目的同样排除历史 schemeId=247
+        TeachingPlanTaskBackground bgValid = new TeachingPlanTaskBackground();
+        bgValid.setId(11L);
+        bgValid.setSchemeId(30L);
+        TeachingPlanTaskBackground bgOrphan = new TeachingPlanTaskBackground();
+        bgOrphan.setId(12L);
+        bgOrphan.setSchemeId(247L);
+        when(mapper(TeachingPlanTaskBackgroundMapper.class).selectByPlanAndScheme(379L, null, false))
+                .thenReturn(List.of(bgValid, bgOrphan));
+        List<CourseTeachingPlanModel.SchemeTaskBackgroundGroup> bgGroups = ReflectionTestUtils.invokeMethod(
+                service, "buildSchemeTaskBackgroundGroups", 379L, validSchemes);
+        assertEquals(List.of(30L), bgGroups.stream()
+                .map(CourseTeachingPlanModel.SchemeTaskBackgroundGroup::getSchemeId).collect(Collectors.toList()));
+
+        TeachingPlanTrainingPurpose pValid = new TeachingPlanTrainingPurpose();
+        pValid.setId(21L);
+        pValid.setSchemeId(40L);
+        TeachingPlanTrainingPurpose pOrphan = new TeachingPlanTrainingPurpose();
+        pOrphan.setId(22L);
+        pOrphan.setSchemeId(247L);
+        when(mapper(TeachingPlanTrainingPurposeMapper.class).selectByPlanAndScheme(379L, null, false))
+                .thenReturn(List.of(pValid, pOrphan));
+        List<CourseTeachingPlanModel.SchemeTrainingPurposeGroup> pGroups = ReflectionTestUtils.invokeMethod(
+                service, "buildSchemeTrainingPurposeGroups", 379L, validSchemes);
+        assertEquals(List.of(40L), pGroups.stream()
+                .map(CourseTeachingPlanModel.SchemeTrainingPurposeGroup::getSchemeId).collect(Collectors.toList()));
+    }
+
+    @Test
+    void multiSchemeObjectiveAssessmentExportsPerSchemeTablesAndImportsWithoutBookmarks() throws Exception {
+        TeachingPlanModuleService modules = (TeachingPlanModuleService) ReflectionTestUtils.getField(
+                service, "teachingPlanModuleService");
+        when(modules.isPublicFoundationCourse(1L)).thenReturn(false);
+        when(modules.isGeneralSubjectModuleCourse(1L)).thenReturn(false);
+
+        TeachingPlanSchemeVo s1 = new TeachingPlanSchemeVo();
+        s1.setSchemeId(30L);
+        s1.setSchemeName("2026海洋科学类培养方案");
+        s1.setSchemeVersion("2026");
+        TeachingPlanSchemeVo s2 = new TeachingPlanSchemeVo();
+        s2.setSchemeId(40L);
+        s2.setSchemeName("2026大气科学类培养方案");
+        s2.setSchemeVersion("2026");
+        when(modules.listSchemes(1L)).thenReturn(List.of(s1, s2));
+
+        TeachingPlanObjective obj1 = new TeachingPlanObjective();
+        obj1.setId(101L);
+        obj1.setSchemeId(30L);
+        obj1.setObjectiveTypeName("知识目标");
+        obj1.setContent("掌握海洋与大气仪器设备基本操作原理");
+        obj1.setWeight(BigDecimal.ONE);
+        TeachingPlanObjective obj2 = new TeachingPlanObjective();
+        obj2.setId(201L);
+        obj2.setSchemeId(40L);
+        obj2.setObjectiveTypeName("知识目标");
+        obj2.setContent("掌握海洋与大气仪器设备基本操作原理");
+        obj2.setWeight(BigDecimal.ONE);
+
+        CourseTeachingPlanModel.SchemeObjectiveGroup g1 = new CourseTeachingPlanModel.SchemeObjectiveGroup();
+        g1.setSchemeId(30L);
+        g1.setSchemeTitle("2026海洋科学类培养方案（2026）");
+        g1.setObjectives(List.of(obj1));
+        CourseTeachingPlanModel.SchemeObjectiveGroup g2 = new CourseTeachingPlanModel.SchemeObjectiveGroup();
+        g2.setSchemeId(40L);
+        g2.setSchemeTitle("2026大气科学类培养方案（2026）");
+        g2.setObjectives(List.of(obj2));
+        model.setSchemeObjectiveGroups(List.of(g1, g2));
+
+        TeachingPlanAssessment a1 = new TeachingPlanAssessment();
+        a1.setId(501L);
+        a1.setAssessmentCategory(2);
+        a1.setAssessmentItem("实验操作");
+        a1.setWeight(new BigDecimal("0.4"));
+        TeachingPlanAssessment a2 = new TeachingPlanAssessment();
+        a2.setId(502L);
+        a2.setAssessmentCategory(1);
+        a2.setAssessmentItem("期末考试");
+        a2.setWeight(new BigDecimal("0.6"));
+        model.setAssessments(List.of(a1, a2));
+
+        TeachingPlanObjectiveAssessment r1 = new TeachingPlanObjectiveAssessment();
+        r1.setObjectiveId(101L);
+        r1.setAssessmentId(501L);
+        r1.setAssessmentItem("实验操作");
+        r1.setWeight(new BigDecimal("0.4"));
+        r1.setAssessmentItemContent("海洋实验考核");
+        TeachingPlanObjectiveAssessment r2 = new TeachingPlanObjectiveAssessment();
+        r2.setObjectiveId(101L);
+        r2.setAssessmentId(502L);
+        r2.setAssessmentItem("期末考试");
+        r2.setWeight(new BigDecimal("0.6"));
+        r2.setAssessmentItemContent("海洋期末考核");
+        TeachingPlanObjectiveAssessment r3 = new TeachingPlanObjectiveAssessment();
+        r3.setObjectiveId(201L);
+        r3.setAssessmentId(501L);
+        r3.setAssessmentItem("实验操作");
+        r3.setWeight(new BigDecimal("0.3"));
+        r3.setAssessmentItemContent("大气实验考核");
+        TeachingPlanObjectiveAssessment r4 = new TeachingPlanObjectiveAssessment();
+        r4.setObjectiveId(201L);
+        r4.setAssessmentId(502L);
+        r4.setAssessmentItem("期末考试");
+        r4.setWeight(new BigDecimal("0.7"));
+        r4.setAssessmentItemContent("大气期末考核");
+        model.setObjectiveAssessments(List.of(r1, r2, r3, r4));
+
+        // 区分两次插入生成的目标 ID，方便校验落库归属
+        java.util.concurrent.atomic.AtomicLong objIdSeq = new java.util.concurrent.atomic.AtomicLong(900L);
+        doAnswer(call -> {
+            call.<TeachingPlanObjective>getArgument(0).setId(objIdSeq.incrementAndGet());
+            return 1;
+        }).when(mapper(TeachingPlanObjectiveMapper.class)).insert(any());
+
+        List<XWPFTable> matrixTables = new ArrayList<>();
+        TeachingPlanImportResultVo imported = roundTrip(1, 1, doc -> {
+            for (XWPFTable t : doc.getTables()) {
+                if (t.getNumberOfRows() >= 4
+                        && "课程目标".equals(t.getRow(0).getCell(0).getText())
+                        && "过程性考核占比".equals(t.getRow(0).getCell(1).getText())) {
+                    matrixTables.add(t);
+                }
+            }
+            assertEquals(2, matrixTables.size(), "多方案应按培养方案拆分为两张课程目标达成考核表");
+            assertEquals("csys-objective-scheme:30",
+                    matrixTables.get(0).getCTTbl().getTblPr().getTblCaption().getVal());
+            assertEquals("csys-objective-scheme:40",
+                    matrixTables.get(1).getCTTbl().getTblPr().getTblCaption().getVal());
+            // 每张表总占比独立统计，不再把两个方案相加成 200%
+            assertEquals("40%", matrixTables.get(0).getRow(3).getCell(1).getText());
+            assertEquals("60%", matrixTables.get(0).getRow(3).getCell(2).getText());
+            assertEquals("100%", matrixTables.get(0).getRow(3).getCell(3).getText());
+            assertEquals("30%", matrixTables.get(1).getRow(3).getCell(1).getText());
+            assertEquals("70%", matrixTables.get(1).getRow(3).getCell(2).getText());
+            assertEquals("100%", matrixTables.get(1).getRow(3).getCell(3).getText());
+
+            // 模拟 Word/WPS 编辑清除文档书签：在目标文案完全相同时仍能按方案分表精确回填
+            for (XWPFTable t : doc.getTables()) {
+                for (var row : t.getRows()) {
+                    for (var cell : row.getTableCells()) {
+                        for (var p : cell.getParagraphs()) {
+                            while (p.getCTP().sizeOfBookmarkStartArray() > 0) {
+                                p.getCTP().removeBookmarkStart(0);
+                            }
+                            while (p.getCTP().sizeOfBookmarkEndArray() > 0) {
+                                p.getCTP().removeBookmarkEnd(0);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        assertTrue(imported.getIssues().isEmpty(), "无书签多方案回导不应产生错误或告警，实际: " + imported.getIssues());
+        verify(mapper(TeachingPlanObjectiveAssessmentMapper.class)).insertBatch(argThat(list ->
+                list.size() == 4
+                        && list.stream().anyMatch(oa -> Long.valueOf(30L).equals(oa.getSchemeId())
+                                && Long.valueOf(901L).equals(oa.getObjectiveId())
+                                && "实验操作".equals(oa.getAssessmentItem())
+                                && new BigDecimal("0.40").compareTo(oa.getWeight()) == 0)
+                        && list.stream().anyMatch(oa -> Long.valueOf(40L).equals(oa.getSchemeId())
+                                && Long.valueOf(902L).equals(oa.getObjectiveId())
+                                && "期末考试".equals(oa.getAssessmentItem())
+                                && new BigDecimal("0.70").compareTo(oa.getWeight()) == 0)));
+    }
+
+    @Test
+    void reverseDictMultiRecognizesCompoundLabelsAndExpandedSubTokens() {
+        TeachingPlanWordImporter importer = new TeachingPlanWordImporter();
+        TeachingPlanWordImporter.ParseContext ctx = new TeachingPlanWordImporter.ParseContext();
+        TeachingPlanWordImporter.putDict(ctx.dictLabelToValue, "sys_plan_teaching_method",
+                "讲授式、研讨式、翻转课堂等理论教学方法", "1");
+        TeachingPlanWordImporter.putDict(ctx.dictLabelToValue, "sys_plan_teaching_method",
+                "实装实弹实操、模拟仿真、实验设计、现地教学、综合演练等实践教学方法", "2");
+
+        TeachingPlanWordImporter.ParseResult r1 = new TeachingPlanWordImporter.ParseResult();
+        String full = ReflectionTestUtils.invokeMethod(importer, "reverseDictMulti",
+                "讲授式、研讨式、翻转课堂等理论教学方法", "sys_plan_teaching_method", ctx, r1, "六、达成设计");
+        assertEquals("1", full);
+        assertTrue(r1.issues.isEmpty(), "完整复合字典标签不应触发未匹配告警: " + r1.issues);
+
+        TeachingPlanWordImporter.ParseResult r2 = new TeachingPlanWordImporter.ParseResult();
+        String expanded = ReflectionTestUtils.invokeMethod(importer, "reverseDictMulti",
+                "讲授式、研讨式", "sys_plan_teaching_method", ctx, r2, "六、达成设计");
+        assertEquals("讲授式、研讨式", expanded);
+        assertTrue(r2.issues.isEmpty(), "前端拆分后的合法字典子项不应触发未匹配告警: " + r2.issues);
+
+        TeachingPlanWordImporter.ParseResult r3 = new TeachingPlanWordImporter.ParseResult();
+        String unknown = ReflectionTestUtils.invokeMethod(importer, "reverseDictMulti",
+                "讲授式、未知自创教法", "sys_plan_teaching_method", ctx, r3, "六、达成设计");
+        assertEquals("讲授式、未知自创教法", unknown);
+        assertEquals(1, r3.issues.size());
+        assertEquals("WARN", r3.issues.get(0).getSeverity());
+        assertEquals("未知自创教法", r3.issues.get(0).getRowHint());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void resolveGraduationBindingsMatchesMultiLineNamesWithCrLfAndCommas() {
+        StandardGraduation g1 = new StandardGraduation();
+        g1.setId(11L);
+        g1.setName("(2) 气象技术与工程专业\r\n①需掌握地面气象观测、高空气象探测、气象雷达探测的基本原理。");
+        StandardGraduation g2 = new StandardGraduation();
+        g2.setId(12L);
+        g2.setName("(2) 气象技术与工程专业\r\n②需掌握气象传感器、信号处理、数据采集的基本原理。");
+
+        TeachingPlanModuleService modules = (TeachingPlanModuleService) ReflectionTestUtils.getField(
+                service, "teachingPlanModuleService");
+        when(modules.listCourseGraduationByScheme(1L, 40L)).thenReturn(List.of(g1, g2));
+
+        Map<String, List<StandardGraduation>> nameMap = ReflectionTestUtils.invokeMethod(
+                service, "buildGraduationNameMap", 1L, 40L);
+        List<TeachingPlanImportIssueVo> issues = new ArrayList<>();
+        // 模拟 Word 解析后 \r\n 变为 \n 且多条毕业要求以顿号拼接
+        String wordCell = "(2) 气象技术与工程专业\n①需掌握地面气象观测、高空气象探测、气象雷达探测的基本原理。、"
+                + "(2) 气象技术与工程专业\n②需掌握气象传感器、信号处理、数据采集的基本原理。";
+        List<StandardGraduation> matched = ReflectionTestUtils.invokeMethod(
+                service, "resolveGraduationBindings", wordCell, "四、课程目标", "目标1", nameMap, issues);
+
+        assertEquals(List.of(11L, 12L), matched.stream().map(StandardGraduation::getId).collect(Collectors.toList()));
+        assertTrue(issues.isEmpty(), "含换行和顿号的多条毕业要求应完整匹配且无告警: " + issues);
     }
 }
 

@@ -1198,6 +1198,7 @@ public class CourseTeachingPlanGenerator {
     /**
      * 普通课程第八点新增「课程目标达成考核设计」表。
      * 过程性和终结性考核均按实际配置的考核评价项动态生成列。
+     * 多培养方案课程按培养方案分表导出（与第四节课程目标表保持一致），各方案独立统计权重合计并写入方案标识。
      */
     private void objectiveAssessmentTable(CourseTeachingPlanModel m, XWPFDocument doc) {
         List<TeachingPlanAssessment> assessments = m.getAssessments();
@@ -1215,7 +1216,41 @@ public class CourseTeachingPlanGenerator {
                 }
             }
         }
-        List<TeachingPlanObjective> objectives = flattenObjectives(m);
+        List<CourseTeachingPlanModel.SchemeObjectiveGroup> groups = m.getSchemeObjectiveGroups();
+        if (ObjectUtils.isNotEmpty(groups)) {
+            List<CourseTeachingPlanModel.SchemeObjectiveGroup> validGroups = new ArrayList<>();
+            for (CourseTeachingPlanModel.SchemeObjectiveGroup g : groups) {
+                if (g != null) {
+                    validGroups.add(g);
+                }
+            }
+            if (!validGroups.isEmpty()) {
+                boolean multi = validGroups.size() > 1;
+                for (int groupIndex = 0; groupIndex < validGroups.size(); groupIndex++) {
+                    CourseTeachingPlanModel.SchemeObjectiveGroup g = validGroups.get(groupIndex);
+                    if (multi && StringUtils.isNotBlank(g.getSchemeTitle())) {
+                        h3(doc, g.getSchemeTitle());
+                    } else if (multi) {
+                        h3(doc, "培养方案" + (g.getSchemeId() == null ? "" : " " + g.getSchemeId()));
+                    }
+                    List<TeachingPlanObjective> groupObjectives = g.getObjectives() == null
+                            ? Collections.emptyList() : g.getObjectives();
+                    XWPFTable table = writeObjectiveAssessmentTable(m, formative, summative,
+                            groupObjectives, groupIndex, doc);
+                    markScheme(table, g.getSchemeId());
+                }
+                return;
+            }
+        }
+        writeObjectiveAssessmentTable(m, formative, summative, flattenObjectives(m), 0, doc);
+    }
+
+    private XWPFTable writeObjectiveAssessmentTable(CourseTeachingPlanModel m,
+                                                    List<TeachingPlanAssessment> formative,
+                                                    List<TeachingPlanAssessment> summative,
+                                                    List<TeachingPlanObjective> objectives,
+                                                    int tableIndex,
+                                                    XWPFDocument doc) {
         int cols = 1 + formative.size() + summative.size() + 2;
         int objectiveRows = Math.max(objectives.size(), 1);
         int totalRow = 2 + objectiveRows;
@@ -1231,7 +1266,7 @@ public class CourseTeachingPlanGenerator {
             setCell(t, 0, col, "过程性考核占比", true);
             for (int i = 0; i < formative.size(); i++) {
                 setCell(t, 1, col + i, formative.get(i).getAssessmentItem(), true);
-                markLink(t.getRow(1).getCell(col + i), formative.get(i).getId(), "CsysExamRef_", 5);
+                markExamRef(t.getRow(1).getCell(col + i), formative.get(i).getId(), tableIndex);
             }
             col += formative.size();
         }
@@ -1239,7 +1274,7 @@ public class CourseTeachingPlanGenerator {
             setCell(t, 0, col, "终结性考核占比", true);
             for (int i = 0; i < summative.size(); i++) {
                 setCell(t, 1, col + i, summative.get(i).getAssessmentItem(), true);
-                markLink(t.getRow(1).getCell(col + i), summative.get(i).getId(), "CsysExamRef_", 5);
+                markExamRef(t.getRow(1).getCell(col + i), summative.get(i).getId(), tableIndex);
             }
             col += summative.size();
         }
@@ -1328,13 +1363,31 @@ public class CourseTeachingPlanGenerator {
             if (cols - col > 1) {
                 WordUtil.mergeCellsHorizontal(t, totalRow, col, cols - 1);
             }
-            return;
+            return t;
         }
         setCell(t, totalRow, 0, "考核评价项总占比", true);
         for (int c = 1; c < cols; c++) {
             setCell(t, totalRow, c, "", false);
         }
         WordUtil.mergeCellsHorizontal(t, totalRow, 0, cols - 1);
+        return t;
+    }
+
+    // 多方案分表时同一考核项会出现在多张表头，除首表沿用 CsysExamRef_<id> 外，其余表追加序号保持书签唯一。
+    private void markExamRef(XWPFTableCell cell, Long id, int tableIndex) {
+        if (id == null) return;
+        if (tableIndex <= 0) {
+            markLink(cell, id, "CsysExamRef_", 5);
+            return;
+        }
+        var paragraph = cell.getParagraphs().get(0).getCTP();
+        var start = paragraph.addNewBookmarkStart();
+        var bookmarkId = java.math.BigInteger.valueOf(id).shiftLeft(8)
+                .add(java.math.BigInteger.valueOf(tableIndex).shiftLeft(3))
+                .add(java.math.BigInteger.valueOf(7));
+        start.setId(bookmarkId);
+        start.setName("CsysExamRef_" + id + "_" + tableIndex);
+        paragraph.addNewBookmarkEnd().setId(bookmarkId);
     }
 
     private List<TeachingPlanObjective> flattenObjectives(CourseTeachingPlanModel m) {
