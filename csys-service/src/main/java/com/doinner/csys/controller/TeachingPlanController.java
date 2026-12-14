@@ -31,6 +31,7 @@ import com.doinner.csys.domain.vo.TeachingPlanSupportCandidateTreeNodeVo;
 import com.doinner.csys.domain.vo.TeachingPlanPracticeProjectBackgroundSaveVo;
 import com.doinner.csys.domain.vo.TeachingPlanPracticeProjectBackgroundVo;
 import com.doinner.csys.domain.vo.TeachingPlanDetailVo;
+import com.doinner.csys.domain.vo.TeachingPlanImportPreviewVo;
 import com.doinner.csys.domain.vo.TeachingPlanImportResultVo;
 import com.doinner.csys.domain.vo.TeachingPlanListVo;
 import com.doinner.csys.domain.vo.TeachingPlanMajorVo;
@@ -148,10 +149,19 @@ public class TeachingPlanController {
         return DataSet.success(teachingPlanService.generateTeachingPlanWord(courseId, planId));
     }
 
+    /** 预检和导入使用相同的表单参数。确认覆盖时由前端重新提交同一份文件。 */
+    @ApiOperation("预检教学计划 Word（只读，返回各模块识别条数和问题）")
+    @PostMapping("/importWord/preview")
+    public DataSet<TeachingPlanImportPreviewVo> previewImportWord(@RequestParam("courseId") Long courseId,
+                                                                 @RequestParam("planType") Integer planType,
+                                                                 @RequestParam("file") MultipartFile file) {
+        return DataSet.success(teachingPlanService.previewImportWord(courseId, planType, file));
+    }
+
     /**
      * 从系统导出的教学计划 Word 覆盖导入。
      * form-data: courseId + planType + file(.docx)。
-     * planType 由前端传入（1课程/2实践训练课目/3实验课程/4实践项目），与 Word 识别类型不一致时以前端为准并记 WARN。
+     * planType 由前端传入（1课程/2实验课程/3实践训练课目/4实践项目），与 Word 类型不一致时返回 ERROR，不写入。
      * 按 (courseId, planType) 定位计划：无则新建；有则清空子模块后重写；审核中/已通过不可覆盖导入。
      * 基本信息仅回写 plan.sourceCourseEnName；匹配失败项跳过并记入 issues。
      */

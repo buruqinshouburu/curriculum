@@ -4,6 +4,7 @@ import com.doinner.csys.domain.TeachingPlanSection;
 import com.doinner.csys.domain.TeachingPlanTeacher;
 import com.doinner.csys.domain.vo.CourseQuoteMajorVo;
 import com.doinner.csys.domain.vo.TeachingPlanDetailVo;
+import com.doinner.csys.domain.vo.TeachingPlanImportPreviewVo;
 import com.doinner.csys.domain.vo.TeachingPlanImportResultVo;
 import com.doinner.csys.domain.vo.TeachingPlanListVo;
 import com.doinner.csys.domain.vo.TeachingPlanQueryVo;
@@ -35,6 +36,9 @@ public interface TeachingPlanService {
 
     FileInfo generateTeachingPlanWord(Long courseId, Long planId);
 
+    /** 只读预检，不新建、不清空计划。正式导入时仍重新校验。 */
+    TeachingPlanImportPreviewVo previewImportWord(Long courseId, Integer planType, MultipartFile file);
+
     /**
      * 从系统导出的教学计划 Word 覆盖导入。
      * planType 由前端传入，按 (courseId, planType) 定位：无 plan 则新建；有则逻辑删除子模块后重写；
@@ -42,7 +46,7 @@ public interface TeachingPlanService {
      * 基本信息仅回写 plan.sourceCourseEnName。
      *
      * @param courseId 总库源课程 id
-     * @param planType 教学计划类型（1课程/2实践训练课目/3实验课程/4实践项目）
+     * @param planType 教学计划类型（1课程/2实验课程/3实践训练课目/4实践项目）
      * @param file     docx 文件
      * @return 导入结果（成功计数 + 问题列表）
      */

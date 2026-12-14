@@ -58,6 +58,7 @@ import com.doinner.csys.domain.vo.CourseIdAndName;
 import com.doinner.csys.domain.vo.CourseVo;
 import com.doinner.csys.domain.vo.TeachingPlanDetailVo;
 import com.doinner.csys.domain.vo.TeachingPlanImportIssueVo;
+import com.doinner.csys.domain.vo.TeachingPlanImportPreviewVo;
 import com.doinner.csys.domain.vo.TeachingPlanImportResultVo;
 import com.doinner.csys.domain.vo.TeachingPlanListVo;
 import com.doinner.csys.domain.vo.TeachingPlanQueryVo;
@@ -78,7 +79,7 @@ import com.doinner.csys.entity.csys.CourseTeachingPlanGenerator;
 import com.doinner.csys.entity.csys.TeachingPlanWordImporter;
 import com.doinner.csys.entity.csys.model.CourseTeachingPlanModel;
 import com.doinner.csys.entity.csys.model.DictContent;
-import com.doinner.csys.entity.csys.po.CourseKnowledgeUnit;
+import com.doinner.csys.domain.vo.CourseKnowledgeUnitVo;
 import com.doinner.csys.service.CommonService;
 import com.doinner.csys.service.IKnowledgeUnitService;
 import com.doinner.csys.service.TeachingPlanModuleService;
@@ -2288,10 +2289,37 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         teachingPlanMapper.deleteById(planId);
     }
 
+    private static final class WordImport {
+        final CourseVo course;
+        final TeachingPlan existing;
+        final boolean publicFoundation;
+        final TeachingPlanWordImporter.ParseResult parsed;
+
+        WordImport(CourseVo course, TeachingPlan existing, boolean publicFoundation,
+                   TeachingPlanWordImporter.ParseResult parsed) {
+            this.course = course;
+            this.existing = existing;
+            this.publicFoundation = publicFoundation;
+            this.parsed = parsed;
+        }
+    }
+
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    @CoursePermission(value = "#p0")
-    public TeachingPlanImportResultVo importWord(Long courseId, Integer planType, MultipartFile file) {
+    @Transactional(readOnly = true)
+    @CoursePermission(value = "#p0", transactional = false)
+    public TeachingPlanImportPreviewVo previewImportWord(Long courseId, Integer planType, MultipartFile file) {
+        WordImport input = readWordImport(courseId, planType, file, false);
+        TeachingPlanWordImporter.ParseResult parsed = input.parsed;
+        boolean canImport = !hasImportError(parsed.issues);
+        if (canImport && input.existing != null) {
+            parsed.issues.add(TeachingPlanImportIssueVo.warn("覆盖检查", null, "overwrite",
+                    "正式导入将替换原计划的全部子模块，未提供的模块也会被清空。请核对各模块识别条数后确认"));
+        }
+        return new TeachingPlanImportPreviewVo(input.existing == null ? null : input.existing.getId(),
+                canImport, parsed.moduleCounts(), parsed.issues);
+    }
+
+    private WordImport readWordImport(Long courseId, Integer planType, MultipartFile file, boolean lock) {
         coursePermissions.requireSourceCourse(courseId);
         if (courseId == null) {
             throw new IllegalArgumentException("courseId 不能为空");
@@ -2313,9 +2341,15 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         }
 
         TeachingPlan existing = teachingPlanMapper.selectBySourceCourseIdAndPlanType(courseId, planType);
-        if (existing != null) coursePermissions.check(PLAN, existing.getId(), null, true);
+        if (existing != null) {
+            coursePermissions.check(PLAN, existing.getId(), null, lock);
+            if (existing.getStatus() != null && (existing.getStatus() == 1 || existing.getStatus() == 2)) {
+                throw new IllegalArgumentException("教学计划审核中或已通过，无法覆盖导入");
+            }
+        }
 
         TeachingPlanWordImporter.ParseContext ctx = buildImportParseContext(courseId, course, planType);
+        ctx.replacingPlan = existing != null;
         TeachingPlanWordImporter.ParseResult parsed;
         try (InputStream in = file.getInputStream()) {
             parsed = new TeachingPlanWordImporter().parse(in, ctx);
@@ -2328,23 +2362,31 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
 
         // ERROR 表示文档类型、培养方案归属等关键路径无法确定。必须在新建计划或清空旧模块前返回，
         // 保证整单不落库；WARN 仍按原策略跳过单条并继续导入。
+        if (!hasImportError(parsed.issues) && !parsed.hasModuleData()) {
+            parsed.issues.add(TeachingPlanImportIssueVo.error("文档检查", null, "emptyPlan",
+                    "未识别到可导入的教学计划内容，未新建或覆盖计划。请检查表头和数据行，基本信息不能单独导入"));
+        }
+        return new WordImport(course, existing, ctx.publicFoundation, parsed);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CoursePermission(value = "#p0")
+    public TeachingPlanImportResultVo importWord(Long courseId, Integer planType, MultipartFile file) {
+        WordImport input = readWordImport(courseId, planType, file, true);
+        TeachingPlanWordImporter.ParseResult parsed = input.parsed;
+        TeachingPlan existing = input.existing;
+        CourseVo course = input.course;
         if (hasImportError(parsed.issues)) {
             TeachingPlanImportResultVo rejected = new TeachingPlanImportResultVo();
             rejected.setCourseId(courseId);
             rejected.setDocType(planType);
             rejected.setCreatedPlan(false);
-            TeachingPlan current = teachingPlanMapper.selectBySourceCourseIdAndPlanType(courseId, planType);
-            rejected.setPlanId(current == null ? null : current.getId());
+            rejected.setPlanId(existing == null ? null : existing.getId());
             rejected.setIssues(parsed.issues);
             return rejected;
         }
 
-        // 类型以前端传入为准；严格按 (courseId, planType) 定位，不再回退其他类型的计划
-
-        if (existing != null && existing.getStatus() != null
-                && (existing.getStatus() == 1 || existing.getStatus() == 2)) {
-            throw new IllegalArgumentException("教学计划审核中或已通过，无法覆盖导入");
-        }
         boolean created = false;
         Long planId;
         if (existing == null) {
@@ -2398,7 +2440,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             result.getIssues().addAll(parsed.issues);
         }
 
-        persistImportData(planId, courseId, planType, ctx.publicFoundation, parsed, result);
+        persistImportData(planId, courseId, planType, input.publicFoundation, parsed, result);
         if (ObjectUtils.isNotEmpty(result.getIssues())) {
             log.warn("教学计划 Word 导入完成但存在 {} 条问题, courseId={}, planId={}, planType={}",
                     result.getIssues().size(), courseId, planId, planType);
@@ -2414,7 +2456,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
     private TeachingPlanWordImporter.ParseContext buildImportParseContext(Long courseId, CourseVo course,
                                                                           Integer planType) {
         TeachingPlanWordImporter.ParseContext ctx = new TeachingPlanWordImporter.ParseContext();
-        // 类型由前端传入(plan_type 编号)，Word 识别基于 docType 编号(与课程库 type 一致)，两者 2/3 对调，先转换再对照 WARN
+        // 类型由前端传入(plan_type 编号)，Word 识别基于 docType 编号(与课程库 type 一致)，两者 2/3 对调，先转换再校验
         ctx.expectedDocType = planTypeToDocType(planType);
         // 是否按培养方案区分：type2 实践训练课目用课目模块(location)∈{1,2,3,9}判定，
         // 普通课程(type1/3)用聚合 course_Module 全部分公共基础判定（口径与适用专业一致）。
@@ -2425,8 +2467,11 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         }
         List<TeachingPlanSchemeVo> schemes = teachingPlanModuleService.listSchemes(courseId);
         ctx.schemes = schemes == null ? new ArrayList<>() : schemes;
-        List<CourseKnowledgeUnit> units = teachingPlanModuleService.listKnowledgeUnitInit(courseId);
-        ctx.knowledgeUnits = units == null ? new ArrayList<>() : units;
+        if (Objects.equals(ctx.expectedDocType, CourseTeachingPlanGenerator.DOC_TYPE_COURSE)) {
+            // 与生成教学计划使用同一棵源课程知识树。
+            List<CourseKnowledgeUnitVo> units = knowledgeUnitService.listByCourseId(courseId);
+            if (units != null) ctx.knowledgeUnits = units;
+        }
 
         String[] dictTypes = {
                 "sys_plan_target_type",
@@ -2801,7 +2846,11 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             for (TeachingPlanTargetDesign d : parsed.targetDesigns) {
                 d.setId(null);
                 d.setPlanId(planId);
-                if ("2".equals(d.getDesignTypeCode()) || "3".equals(d.getDesignTypeCode())
+                boolean knowledge = "1".equals(d.getDesignTypeCode()) || "知识目标".equals(d.getDesignTypeCode())
+                        || ObjectUtils.isNotEmpty(d.getKnowledgePoints());
+                if (knowledge && StringUtils.isBlank(d.getContentIds())) {
+                    d.setContentIds(resolveKnowledgeContentIds(d.getContentText(), parsed.contents));
+                } else if ("2".equals(d.getDesignTypeCode()) || "3".equals(d.getDesignTypeCode())
                         || "能力目标".equals(d.getDesignTypeCode()) || "素质目标".equals(d.getDesignTypeCode())) {
                     d.setContentIds(resolveImportedDesignContentIds(d.getContentText(), parsed.contents));
                 }
@@ -2855,6 +2904,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
         // 落库后再补充编码索引，兼容字典项名称与编码两种来源。
         Map<String, TeachingPlanAssessment> assessmentMap = new LinkedHashMap<>();
         if (ObjectUtils.isNotEmpty(parsed.assessments)) {
+            int insertedAssessments = 0;
             for (TeachingPlanAssessment a : parsed.assessments) {
                 a.setId(null);
                 a.setPlanId(planId);
@@ -2878,7 +2928,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                     continue;
                 }
                 prepareEntity(a);
-                teachingPlanAssessmentMapper.insert(a);
+                insertedAssessments += teachingPlanAssessmentMapper.insert(a);
                 if (StringUtils.isNotBlank(importedAssessmentItem)) {
                     assessmentMap.putIfAbsent(normalizeImportKey(importedAssessmentItem), a);
                 }
@@ -2886,7 +2936,7 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                     assessmentMap.putIfAbsent(normalizeImportKey(a.getAssessmentItem()), a);
                 }
             }
-            result.addCount("assessment", parsed.assessments.size());
+            result.addCount("assessment", insertedAssessments);
         }
         // 课程目标达成考核评价设计：目标和考核项均已落库并取得 ID 后再写关联
         if (ObjectUtils.isNotEmpty(parsed.objectives) && ObjectUtils.isNotEmpty(parsed.assessments)) {
@@ -2911,8 +2961,8 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
                             || parsedRelation.weight == null) {
                         continue;
                     }
-                    TeachingPlanAssessment assessment = assessmentMap.get(
-                            normalizeImportKey(parsedRelation.assessmentItem));
+                    TeachingPlanAssessment assessment = parsedRelation.assessment != null ? parsedRelation.assessment
+                            : assessmentMap.get(normalizeImportKey(parsedRelation.assessmentItem));
                     if (assessment == null || assessment.getId() == null) {
                         List<String> assessmentNames = assessmentMap.values().stream()
                                 .filter(a -> a != null && StringUtils.isNotBlank(a.getAssessmentItem()))
@@ -2962,6 +3012,22 @@ public class TeachingPlanServiceImpl implements TeachingPlanService {
             }
             result.addCount("condition", parsed.conditions.size());
         }
+    }
+
+    private String knowledgeContentKey(String value) {
+        return normalizeImportKey(java.text.Normalizer.normalize(StringUtils.defaultString(value), java.text.Normalizer.Form.NFKC));
+    }
+
+    private String resolveKnowledgeContentIds(String raw, List<TeachingPlanContent> contents) {
+        String ids = resolveImportedDesignContentIds(raw, contents);
+        if (!"[]".equals(ids) || StringUtils.isBlank(raw) || raw.contains("\n") || raw.contains("\r")) return ids;
+        // 单个专题允许排版空格和全半角差异，多行仍按原有分段规则匹配。
+        String name = knowledgeContentKey(raw);
+        if (name.isEmpty() || "整门课程".equals(name)) return ids;
+        List<TeachingPlanContent> matches = contents.stream()
+                .filter(c -> name.equals(knowledgeContentKey(c.getTitle())) || name.equals(knowledgeContentKey(c.getContent())))
+                .collect(Collectors.toList());
+        return matches.size() == 1 && matches.get(0).getId() != null ? "[" + matches.get(0).getId() + "]" : ids;
     }
 
     private String resolveImportedDesignContentIds(String raw, List<TeachingPlanContent> contents) {

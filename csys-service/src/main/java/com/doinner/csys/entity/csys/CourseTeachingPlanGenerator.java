@@ -61,6 +61,8 @@ import java.util.stream.Collectors;
  */
 public class CourseTeachingPlanGenerator {
 
+    static final String PROJECT_SCORE_EXAMPLE = "示例：项目成绩为个人成果40%+团队成果60%加权求和。";
+
     /** 文档类型常量，与 t_csys_course.type 一致 */
     public static final int DOC_TYPE_COURSE = 1;
     public static final int DOC_TYPE_PRACTICE_SUBJECT = 2;
@@ -491,10 +493,7 @@ public class CourseTeachingPlanGenerator {
                     h2(doc, "培养方案" + (g.getSchemeId() == null ? "" : " " + g.getSchemeId()));
                 }
                 XWPFTable table = writeObjectiveTable(g.getObjectives(), g.getObjectiveRefMap(), doc);
-                if (g.getSchemeId() != null) {
-                    table.getCTTbl().getTblPr().addNewTblCaption()
-                            .setVal(TeachingPlanWordImporter.SCHEME_PREFIX + g.getSchemeId());
-                }
+                markScheme(table, g.getSchemeId());
             }
             return;
         }
@@ -534,7 +533,7 @@ public class CourseTeachingPlanGenerator {
             String currentGroupKey = null;
             for (TeachingPlanObjective o : g) {
                 setCell(t, r, 1, o.getContent(), false);
-                markObjective(t.getRow(r).getCell(1), o.getId(), false);
+                markLink(t.getRow(r).getCell(1), o.getId(), "CsysGoal_", 0);
                 String gk = StringUtils.trimToNull(o.getGroupKey());
                 if (gk != null && gk.equals(currentGroupKey)) {
                     setCell(t, r, 2, "", false);
@@ -564,15 +563,22 @@ public class CourseTeachingPlanGenerator {
         return t;
     }
 
+    // 单表不显示方案标题时也要保留归属。沿用已发布的目标表标识格式。
+    private void markScheme(XWPFTable table, Long schemeId) {
+        if (schemeId != null) {
+            table.getCTTbl().getTblPr().addNewTblCaption().setVal(TeachingPlanWordImporter.SCHEME_PREFIX + schemeId);
+        }
+    }
+
     // 文档内关联键只用于匹配两张表，导入时不作为数据库主键。
-    private void markObjective(XWPFTableCell cell, Long id, boolean assessment) {
+    private void markLink(XWPFTableCell cell, Long id, String prefix, int slot) {
         if (id == null) return;
         var paragraph = cell.getParagraphs().get(0).getCTP();
         var start = paragraph.addNewBookmarkStart();
-        var bookmarkId = java.math.BigInteger.valueOf(id).shiftLeft(1)
-                .add(java.math.BigInteger.valueOf(assessment ? 1 : 0));
+        // 不同表可能存在相同的业务 ID，低三位区分文档内各类书签。
+        var bookmarkId = java.math.BigInteger.valueOf(id).shiftLeft(3).add(java.math.BigInteger.valueOf(slot));
         start.setId(bookmarkId);
-        start.setName((assessment ? "CsysRef_" : "CsysGoal_") + id);
+        start.setName(prefix + id);
         paragraph.addNewBookmarkEnd().setId(bookmarkId);
     }
 
@@ -625,6 +631,7 @@ public class CourseTeachingPlanGenerator {
             setCell(t, r, 1, designCell(row.point.getKnowledgePointName()), false);
             setCell(t, r, 2, designCell(designObjectiveText(model, d)), false);
             setCell(t, r, 3, designCell(d == null ? null : d.getContentText()), false);
+            markDesignScheme(t, r, 2, 0, d);
             setCell(t, r, 4, designCell(d == null ? null : d.getTeachingLink()), false);
             setCell(t, r, 5, designCell(d == null ? null : d.getTeachingMethod()), false);
             setCell(t, r, 6, designCell(d == null ? null : d.getLearningMethod()), false);
@@ -756,6 +763,14 @@ public class CourseTeachingPlanGenerator {
         }
     }
 
+    // 第六部分将各专业合为一张表。同一设计展开多个知识点时，每个物理行都需要独立书签。
+    private void markDesignScheme(XWPFTable table, int row, int column, int type, TeachingPlanTargetDesign design) {
+        if (design != null && design.getSchemeId() != null) {
+            markLink(table.getRow(row).getCell(column), 3L * row + type,
+                    TeachingPlanWordImporter.DESIGN_SCHEME_PREFIX + design.getSchemeId() + "_", 6);
+        }
+    }
+
     private String designObjectiveText(CourseTeachingPlanModel model, TeachingPlanTargetDesign design) {
         if (design == null) return "";
         if (StringUtils.isNotEmpty(design.getObjectiveText())) return design.getObjectiveText();
@@ -812,6 +827,7 @@ public class CourseTeachingPlanGenerator {
                 setCell(t, r, 1, designCell(d.getObservationPoint()), false);
                 setCell(t, r, 2, designCell(d.getContentText()), false);
                 setCell(t, r, 3, designCell(d.getTeachingDesign()), false);
+                markDesignScheme(t, r, 0, targetColName.contains(KEY_ABILITY) ? 1 : 2, d);
             }
         } else {
             for (int c = 0; c < cols; c++) {
@@ -849,6 +865,7 @@ public class CourseTeachingPlanGenerator {
             if (row.firstOfItem) {
                 setCell(t, r, 0, String.valueOf(row.index), false);
                 setCell(t, r, 1, row.name, false);
+                markLink(t.getRow(r).getCell(1), items.get(row.index - 1).getId(), "CsysProject_", 2);
             } else {
                 setCell(t, r, 0, "", false);
                 setCell(t, r, 1, "", false);
@@ -988,6 +1005,7 @@ public class CourseTeachingPlanGenerator {
                 int r = i + 1;
                 setCell(t, r, 0, String.valueOf(i + 1), false);
                 setCell(t, r, 1, it.getName(), false);
+                markLink(t.getRow(r).getCell(1), it.getId(), "CsysSchedule_", 3);
                 setCell(t, r, 2, formatHours(it.getHours()), false);
                 setCell(t, r, 3, it.getGroupInfo(), false);
                 setCell(t, r, 4, it.getExperimentNature(), false);
@@ -1167,6 +1185,7 @@ public class CourseTeachingPlanGenerator {
         }
         setCell(t, r, 0, categoryName, true);
         setCell(t, r, 1, a.getAssessmentItem(), false);
+        markLink(t.getRow(r).getCell(1), a.getId(), "CsysExam_", 4);
         setCell(t, r, 2, a.getMethod(), false);
         String mechanism = AssessmentCriteriaCodec.mechanismLabel(
                 AssessmentCriteriaCodec.effectiveMechanism(a), Collections.emptyMap());
@@ -1212,6 +1231,7 @@ public class CourseTeachingPlanGenerator {
             setCell(t, 0, col, "过程性考核占比", true);
             for (int i = 0; i < formative.size(); i++) {
                 setCell(t, 1, col + i, formative.get(i).getAssessmentItem(), true);
+                markLink(t.getRow(1).getCell(col + i), formative.get(i).getId(), "CsysExamRef_", 5);
             }
             col += formative.size();
         }
@@ -1219,6 +1239,7 @@ public class CourseTeachingPlanGenerator {
             setCell(t, 0, col, "终结性考核占比", true);
             for (int i = 0; i < summative.size(); i++) {
                 setCell(t, 1, col + i, summative.get(i).getAssessmentItem(), true);
+                markLink(t.getRow(1).getCell(col + i), summative.get(i).getId(), "CsysExamRef_", 5);
             }
             col += summative.size();
         }
@@ -1269,7 +1290,7 @@ public class CourseTeachingPlanGenerator {
                 int r = i + 2;
                 col = 0;
                 setCell(t, r, col++, objective.getContent(), false);
-                markObjective(t.getRow(r).getCell(0), objective.getId(), true);
+                markLink(t.getRow(r).getCell(0), objective.getId(), "CsysRef_", 1);
                 List<TeachingPlanObjectiveAssessment> relations = relationMap.get(objective.getId());
                 for (int assessmentIndex = 0; assessmentIndex < formative.size(); assessmentIndex++) {
                     TeachingPlanAssessment assessment = formative.get(assessmentIndex);
@@ -1463,7 +1484,7 @@ public class CourseTeachingPlanGenerator {
                 } else if (multi) {
                     h2(doc, "培养方案" + (g.getSchemeId() == null ? "" : " " + g.getSchemeId()));
                 }
-                writeTrainingPurposeTable(g.getPurposes(), g.getPurposeRefMap(), doc);
+                markScheme(writeTrainingPurposeTable(g.getPurposes(), g.getPurposeRefMap(), doc), g.getSchemeId());
             }
             return;
         }
@@ -1490,7 +1511,7 @@ public class CourseTeachingPlanGenerator {
     /**
      * 写一张「训练目的 | 支撑毕业要求」表，每条训练目的一行。
      */
-    private void writeTrainingPurposeTable(List<TeachingPlanTrainingPurpose> purposes,
+    private XWPFTable writeTrainingPurposeTable(List<TeachingPlanTrainingPurpose> purposes,
                                            Map<Long, List<TeachingPlanTrainingPurposeRef>> refMap,
                                            XWPFDocument doc) {
         int cols = 2;
@@ -1502,7 +1523,7 @@ public class CourseTeachingPlanGenerator {
         if (ObjectUtils.isEmpty(purposes)) {
             setCell(t, 1, 0, "", false);
             setCell(t, 1, 1, "", false);
-            return;
+            return t;
         }
         int r = 1;
         for (TeachingPlanTrainingPurpose p : purposes) {
@@ -1513,6 +1534,7 @@ public class CourseTeachingPlanGenerator {
             setCell(t, r, 1, joinTrainingPurposeRefs(refMap, p.getId()), false);
             r++;
         }
+        return t;
     }
 
     /** 训练任务与总体设计表（type2 三）：标签 | 内容（训练任务/总体设计/配套支撑课程） */
@@ -1640,7 +1662,7 @@ public class CourseTeachingPlanGenerator {
                 } else if (multi) {
                     h2(doc, "培养方案" + (g.getSchemeId() == null ? "" : " " + g.getSchemeId()));
                 }
-                writeTaskBackgroundTable(g.getTaskBackgrounds(), g.getTaskBackgroundRefMap(), doc, cols);
+                markScheme(writeTaskBackgroundTable(g.getTaskBackgrounds(), g.getTaskBackgroundRefMap(), doc, cols), g.getSchemeId());
             }
             return;
         }
@@ -1659,7 +1681,7 @@ public class CourseTeachingPlanGenerator {
     }
 
     /** 写一张「任务背景描述 | 技术目标 | 能力目标 | 支撑毕业要求」表，每条任务背景一行。 */
-    private void writeTaskBackgroundTable(List<TeachingPlanTaskBackground> taskBackgrounds,
+    private XWPFTable writeTaskBackgroundTable(List<TeachingPlanTaskBackground> taskBackgrounds,
                                           Map<Long, List<TeachingPlanTaskBackgroundRef>> refMap,
                                           XWPFDocument doc, int cols) {
         int dataRows = ObjectUtils.isEmpty(taskBackgrounds) ? 0 : taskBackgrounds.size();
@@ -1673,7 +1695,7 @@ public class CourseTeachingPlanGenerator {
             for (int c = 0; c < cols; c++) {
                 setCell(t, 1, c, "", false);
             }
-            return;
+            return t;
         }
         int r = 1;
         for (TeachingPlanTaskBackground tb : taskBackgrounds) {
@@ -1686,6 +1708,7 @@ public class CourseTeachingPlanGenerator {
             setCell(t, r, 3, joinTaskBackgroundRefs(refMap, tb.getId()), false);
             r++;
         }
+        return t;
     }
 
     /** 实践项目任务背景表（type4 二）：标签 | 内容 */
@@ -1817,7 +1840,7 @@ public class CourseTeachingPlanGenerator {
             r++;
         }
         setCell(t, r, 0, "项目计分规则", true);
-        setCell(t, r, 1, StringUtils.isBlank(scoreRule) ? "示例：项目成绩为个人成果40%+团队成果60%加权求和。" : scoreRule, false);
+        setCell(t, r, 1, StringUtils.isBlank(scoreRule) ? PROJECT_SCORE_EXAMPLE : scoreRule, false);
         WordUtil.mergeCellsHorizontal(t, r, 1, cols - 1);
     }
 

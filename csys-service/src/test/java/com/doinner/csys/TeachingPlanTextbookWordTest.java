@@ -9,6 +9,7 @@ import com.doinner.csys.domain.vo.CourseVo;
 import com.doinner.csys.entity.csys.CourseTeachingPlanGenerator;
 import com.doinner.csys.entity.csys.TeachingPlanWordImporter;
 import com.doinner.csys.entity.csys.model.CourseTeachingPlanModel;
+import com.doinner.csys.service.IKnowledgeUnitService;
 import com.doinner.csys.service.TeachingPlanModuleService;
 import com.doinner.csys.service.impl.TeachingPlanServiceImpl;
 import com.doinner.system.domain.entity.SysDictData;
@@ -138,6 +139,7 @@ public class TeachingPlanTextbookWordTest {
 
     private TeachingPlanWordImporter.ParseContext importContext(TeachingPlanServiceImpl service, int docType) {
         ReflectionTestUtils.setField(service, "teachingPlanModuleService", mock(TeachingPlanModuleService.class));
+        ReflectionTestUtils.setField(service, "knowledgeUnitService", mock(IKnowledgeUnitService.class));
         CourseVo course = new CourseVo();
         course.setType(String.valueOf(docType));
         return ReflectionTestUtils.invokeMethod(service, "buildImportParseContext", 201L, course, docType == 3 ? 2 : 1);
