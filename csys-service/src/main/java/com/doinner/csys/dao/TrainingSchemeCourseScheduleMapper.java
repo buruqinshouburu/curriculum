@@ -96,6 +96,21 @@ public interface TrainingSchemeCourseScheduleMapper {
     int deleteByCourseIds(@Param("ids") List<Long> ids);
 
     /**
+     * 按培养方案逻辑删除排课记录（sysflag = 2）。
+     */
+    int softDeleteBySchemeId(@Param("schemeId") Long schemeId);
+
+    /**
+     * 按调用课程id集合逻辑删除排课记录（sysflag = 2）。
+     */
+    int softDeleteByCourseIds(@Param("ids") List<Long> ids);
+
+    /**
+     * 查询某培养方案排课表中关联的全部课程 id（用于删除培养方案时补齐孤立排课课程）。
+     */
+    List<Long> selectCourseIdsBySchemeId(@Param("schemeId") Long schemeId);
+
+    /**
      * 按课程id集合查询排课明细(course_id / term / teach_hours / practice_hours)，
      * 供历史 6/7 课程刷新为 t_csys_course_ref_schedule 新格式时取数。
      *

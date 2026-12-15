@@ -74,6 +74,9 @@ public class CourseChooseStatusModel {
         /** 各学期学时(讲授+实践)，长度8 */
         private Double[] termHours = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 
+        /** 各学期展示文本(实践训练课目/实践项目携带单位如“2周”“16学时”)，长度8 */
+        private String[] termTexts = {null, null, null, null, null, null, null, null};
+
         public CourseSelectionRow() {
         }
 
@@ -126,6 +129,21 @@ public class CourseChooseStatusModel {
 
         public void setTermHours(Double[] termHours) {
             this.termHours = termHours;
+        }
+
+        public String[] getTermTexts() {
+            return termTexts;
+        }
+
+        public void setTermTexts(String[] termTexts) {
+            this.termTexts = termTexts;
+        }
+
+        public void setTermText(int termIndex, String text) {
+            if (termIndex < 0 || termIndex > 7) {
+                return;
+            }
+            this.termTexts[termIndex] = text;
         }
     }
 }

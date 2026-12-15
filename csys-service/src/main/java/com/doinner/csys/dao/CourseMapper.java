@@ -254,6 +254,11 @@ public interface CourseMapper {
 
     int removeCourseByIds(@Param("ids") List<Long> ids);
 
+    /**
+     * 仅筛选出复制出来的调用课程 id（source_id 非空），避免删除培养方案时误删源库课程。
+     */
+    List<Long> selectCopiedCourseIdsByIds(@Param("ids") List<Long> ids);
+
     void updateEnableFlag(@Param("id") Long courseId,@Param("enableFlag") Integer enableFlag);
 
     void updateBindStatusById(@Param("id") Long courseId, @Param("bind_status") Integer courseBindStatusFalse);

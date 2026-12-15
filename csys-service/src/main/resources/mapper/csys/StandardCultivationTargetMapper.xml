@@ -533,6 +533,13 @@
         delete from t_csys_std_cultivation_target where training_scheme_id=#{schemeId}
     </delete>
 
+    <update id="softDeleteStandardCultivationTargetBySchemeId">
+        update t_csys_std_cultivation_target
+        set sysflag = 2
+        where training_scheme_id = #{schemeId}
+          and sysflag = 0
+    </update>
+
     <select id="selectCultivationTargetBySchemeId" resultMap="StandardCultivationTargetResult">
         <include refid="selectStandardCultivationTargetVo"/>
         WHERE ct.sysflag = 0 and ct.training_scheme_id=#{schemeId}

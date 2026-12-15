@@ -79,6 +79,14 @@
         from t_csys_course_ref_schedule where course_id = #{courseId}
     </delete>
 
+    <delete id="deleteByCourseIds">
+        delete
+        from t_csys_course_ref_schedule where course_id in
+        <foreach item="id" collection="ids" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </delete>
+
     <delete id="deleteLegacyByCourseId" parameterType="Long">
         delete
         from t_csys_course_ref_schedule

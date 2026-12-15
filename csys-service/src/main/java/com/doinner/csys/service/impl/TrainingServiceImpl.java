@@ -110,6 +110,8 @@ public class TrainingServiceImpl implements TrainingService {
     @Resource
     private CourseRefKnowledgeUnitMapper courseRefKnowledgeUnitMapper;
     @Resource
+    private SchemeCourseRefGraduationMapper schemeCourseRefGraduationMapper;
+    @Resource
     private StandardService stdService;
 
 
@@ -558,48 +560,78 @@ public class TrainingServiceImpl implements TrainingService {
     @Override
     @Transactional(rollbackFor = {Exception.class})
     public int deleteTrainingSchemeById(Long id) {
-        //查询培养方案
+        // 查询培养方案
         TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(id);
-        UserUtils.checkDataPermission(trainingSchemeVo);
-        if(trainingSchemeVo.getStatus()==1||trainingSchemeVo.getStatus()==2){
+        if (trainingSchemeVo == null) {
             return 0;
         }
-        //删除调用的课程
-        List<TrainingSchemeRefCourse> trainingSchemeRefCourses = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseByTrainingSchemeVoId(id);
-        List<Long> courseIds = trainingSchemeRefCourses.stream().map(TrainingSchemeRefCourse::getCourseId).collect(Collectors.toList());
-        //删除关联知识单元
-        if(ObjectUtils.isNotEmpty(courseIds)){
-            courseRefKnowledgeUnitMapper.deleteByCourseIds(courseIds);
-            //删除课程关联培养方案以及课表
-            trainingSchemeCourseScheduleMapper.deleteByCourseIds(courseIds);
-            trainingSchemeRefCourseMapper.deleteTrainingSchemeRefCourseByCourseIds(courseIds);
-            //删除课程
-            courseMapper.removeCourseByIds(courseIds);
+        UserUtils.checkDataPermission(trainingSchemeVo);
+        if (Integer.valueOf(1).equals(trainingSchemeVo.getStatus())
+                || Integer.valueOf(2).equals(trainingSchemeVo.getStatus())) {
+            return 0;
         }
-        schemeDetailMapper.deleteSchemeDetailBySchemeId(id);
-        //删除培养目标
-        standardCultivationTargetMapper.deleteStandardCultivationTargetBySchemeId(id);
-        //删除毕业标准
-        standardGraduationMapper.deleteStandardGraduationBySchemeId(id);
-        //删除专业
-        schemeRefMajorMapper.deleteBySchemeId(id);
+        // 汇总该培养方案关联的全部课程id（同时覆盖 ref_course 与 course_schedule，避免孤立排课遗漏）
+        Set<Long> linkedCourseIds = new LinkedHashSet<>();
+        List<TrainingSchemeRefCourse> trainingSchemeRefCourses = trainingSchemeRefCourseMapper.selectTrainingSchemeRefCourseByTrainingSchemeVoId(id);
+        if (ObjectUtils.isNotEmpty(trainingSchemeRefCourses)) {
+            for (TrainingSchemeRefCourse ref : trainingSchemeRefCourses) {
+                if (ref != null && ref.getCourseId() != null) {
+                    linkedCourseIds.add(ref.getCourseId());
+                }
+            }
+        }
+        List<Long> scheduleCourseIds = trainingSchemeCourseScheduleMapper.selectCourseIdsBySchemeId(id);
+        if (ObjectUtils.isNotEmpty(scheduleCourseIds)) {
+            for (Long courseId : scheduleCourseIds) {
+                if (courseId != null) {
+                    linkedCourseIds.add(courseId);
+                }
+            }
+        }
+        // 方案B（逻辑删除）：仅对复制出来的调用课程（source_id 非空）及其排课/快照置 sysflag = 2，
+        // 保留中间关联表以便误删培养方案时可按 sysflag = 0 恢复，同时严禁影响课程库源课程。
+        if (!linkedCourseIds.isEmpty()) {
+            List<Long> copiedCourseIds = courseMapper.selectCopiedCourseIdsByIds(new ArrayList<>(linkedCourseIds));
+            if (ObjectUtils.isNotEmpty(copiedCourseIds)) {
+                trainingSchemeCourseScheduleMapper.softDeleteByCourseIds(copiedCourseIds);
+                if (schemeCourseRefGraduationMapper != null) {
+                    schemeCourseRefGraduationMapper.deleteByQuoteCourseIds(copiedCourseIds);
+                }
+                courseMapper.deleteCourseByIds(copiedCourseIds);
+            }
+        }
+        // 按 scheme_id 对排课、课程毕业要求快照、培养目标、复制的毕业要求统一逻辑删除（sysflag = 2）
+        trainingSchemeCourseScheduleMapper.softDeleteBySchemeId(id);
+        if (schemeCourseRefGraduationMapper != null) {
+            schemeCourseRefGraduationMapper.deleteBySchemeId(id);
+        }
+        standardCultivationTargetMapper.softDeleteStandardCultivationTargetBySchemeId(id);
+        standardGraduationMapper.softDeleteStandardGraduationBySchemeId(id);
         return trainingSchemeMapper.deleteTrainingScheme(id);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Message deleteTrainingSchemeByIds( List<Long> ids) {
-      if(ObjectUtils.isNotEmpty(ids)){
-          for (Long id : ids) {
-              TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(id);
-              UserUtils.checkDataPermission(trainingSchemeVo);
-              if(trainingSchemeVo.getStatus()==1||trainingSchemeVo.getStatus()==2){
-                  return Message.error(trainingSchemeVo.getName()+"：正在审核中或已通过，无法删除");
-              }
-              deleteTrainingSchemeById(id);
-          }
-      }
-      return Message.success();
+    public Message deleteTrainingSchemeByIds(List<Long> ids) {
+        if (ObjectUtils.isNotEmpty(ids)) {
+            List<Long> deletableIds = new ArrayList<>();
+            for (Long id : ids) {
+                TrainingSchemeVo trainingSchemeVo = trainingSchemeMapper.selectTrainingSchemeById(id);
+                if (trainingSchemeVo == null) {
+                    continue;
+                }
+                UserUtils.checkDataPermission(trainingSchemeVo);
+                if (Integer.valueOf(1).equals(trainingSchemeVo.getStatus())
+                        || Integer.valueOf(2).equals(trainingSchemeVo.getStatus())) {
+                    return Message.error(trainingSchemeVo.getName() + "：正在审核中或已通过，无法删除");
+                }
+                deletableIds.add(id);
+            }
+            for (Long id : deletableIds) {
+                deleteTrainingSchemeById(id);
+            }
+        }
+        return Message.success();
     }
 
     @Override

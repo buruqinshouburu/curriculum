@@ -88,6 +88,11 @@ public interface StandardGraduationMapper {
     void deleteStandardGraduationBySchemeId(Long schemeId);
 
     /**
+     * 按培养方案逻辑删除复制出来的毕业要求（sysflag = 2）。
+     */
+    int softDeleteStandardGraduationBySchemeId(@Param("schemeId") Long schemeId);
+
+    /**
      * 查询某培养方案下、有总库来源(source_id 非空)的毕业要求，
      * 用于同步时把总库毕业要求 id 映射为方案毕业要求 id。
      * 返回对象填充 id(方案毕业要求id) 与 sourceId(总库毕业要求id)。

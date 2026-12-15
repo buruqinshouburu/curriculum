@@ -72,5 +72,7 @@ public interface StandardCultivationTargetMapper {
 
     void deleteStandardCultivationTargetBySchemeId(Long schemeId);
 
+    int softDeleteStandardCultivationTargetBySchemeId(@Param("schemeId") Long schemeId);
+
     List<StandardCultivationTarget> selectCultivationTargetBySchemeId(Long schemeId);
 }

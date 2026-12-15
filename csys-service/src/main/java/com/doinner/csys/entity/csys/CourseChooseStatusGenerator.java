@@ -106,9 +106,15 @@ public class CourseChooseStatusGenerator {
                 createCell(row, COL_SELECT_MAJOR, dataStyle, selectionRow == null ? "" : selectionRow.getSelectMajor());
 
                 Double[] termHours = selectionRow == null ? null : selectionRow.getTermHours();
+                String[] termTexts = selectionRow == null ? null : selectionRow.getTermTexts();
                 for (int t = 0; t < TERM_COUNT; t++) {
-                    Double hours = (termHours != null && t < termHours.length) ? termHours[t] : null;
-                    createCell(row, COL_TERM_START + t, dataStyle, formatHours(hours));
+                    String text = (termTexts != null && t < termTexts.length) ? termTexts[t] : null;
+                    if (text != null && !text.isEmpty()) {
+                        createCell(row, COL_TERM_START + t, dataStyle, text);
+                    } else {
+                        Double hours = (termHours != null && t < termHours.length) ? termHours[t] : null;
+                        createCell(row, COL_TERM_START + t, dataStyle, formatHours(hours));
+                    }
                 }
             }
 

@@ -40,4 +40,14 @@ public interface SchemeCourseRefGraduationMapper {
      * 根据主键逻辑删除
      */
     int deleteById(@Param("id") Long id);
+
+    /**
+     * 按培养方案逻辑删除关联毕业要求记录
+     */
+    int deleteBySchemeId(@Param("schemeId") Long schemeId);
+
+    /**
+     * 按调用课程id集合逻辑删除关联毕业要求记录
+     */
+    int deleteByQuoteCourseIds(@Param("courseIds") List<Long> courseIds);
 }

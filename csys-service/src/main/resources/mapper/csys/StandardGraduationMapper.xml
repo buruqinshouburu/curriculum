@@ -753,4 +753,11 @@
     <delete id="deleteStandardGraduationBySchemeId">
         delete from t_csys_std_graduation where scheme_Id=#{schemeId}
     </delete>
+
+    <update id="softDeleteStandardGraduationBySchemeId">
+        update t_csys_std_graduation
+        set sysflag = 2
+        where scheme_Id = #{schemeId}
+          and sysflag = 0
+    </update>
 </mapper>

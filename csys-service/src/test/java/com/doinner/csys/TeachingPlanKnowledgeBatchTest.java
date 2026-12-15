@@ -174,4 +174,44 @@ class TeachingPlanKnowledgeBatchTest {
                 .getMethod("saveKnowledgeDesignsBatch", TeachingPlanKnowledgeBatchSaveVo.class)
                 .getAnnotation(PostMapping.class).value());
     }
+
+    @Test
+    void listTargetDesignDeduplicatesDuplicateKnowledgePointRowsPreferringObjective() {
+        jdbc.update("INSERT INTO t_csys_teaching_plan_target_design(id,plan_id,design_type_code,objective_text,content_text,knowledge_point_id,knowledge_points,sysflag)"
+                + " VALUES (201,60,'1','了解海洋科学的定义','绪论',11,'[{\"knowledgeUnitId\":10,\"knowledgeUnitName\":\"绪论\",\"knowledgePointId\":11,\"knowledgePointName\":\"海洋概观\"}]',0),"
+                + "(202,60,'1','','绪论',11,'[{\"knowledgeUnitId\":10,\"knowledgeUnitName\":\"绪论\",\"knowledgePointId\":11,\"knowledgePointName\":\"海洋概观\"}]',0),"
+                + "(203,60,'1','','绪论',11,'[{\"knowledgeUnitId\":10,\"knowledgeUnitName\":\"绪论\",\"knowledgePointId\":11,\"knowledgePointName\":\"海洋概观\"}]',0)");
+        @SuppressWarnings("unchecked")
+        List<TeachingPlanTargetDesign> listed = ReflectionTestUtils.invokeMethod(service, "listTargetDesign", 60L, null, "1");
+        assertNotNull(listed);
+        long point11Count = listed.stream()
+                .filter(d -> d.getKnowledgePoints() != null && d.getKnowledgePoints().stream()
+                        .anyMatch(p -> Long.valueOf(11L).equals(p.getKnowledgePointId())))
+                .count();
+        assertEquals(1, point11Count);
+        TeachingPlanTargetDesign winner = listed.stream()
+                .filter(d -> d.getKnowledgePoints() != null && d.getKnowledgePoints().stream()
+                        .anyMatch(p -> Long.valueOf(11L).equals(p.getKnowledgePointId())))
+                .findFirst().orElseThrow();
+        assertEquals(201L, winner.getId());
+        assertEquals("了解海洋科学的定义", winner.getObjectiveText());
+    }
+
+    @Test
+    void saveKnowledgeDesignsBatchCleansUpOverlappingHistoricalDuplicateRows() {
+        jdbc.update("INSERT INTO t_csys_teaching_plan_target_design(id,plan_id,design_type_code,objective_text,content_text,knowledge_point_id,knowledge_points,sysflag)"
+                + " VALUES (301,60,'1','','绪论',11,'[{\"knowledgeUnitId\":10,\"knowledgeUnitName\":\"绪论\",\"knowledgePointId\":11,\"knowledgePointName\":\"海洋概观\"}]',0),"
+                + "(302,60,'1','','绪论',11,'[{\"knowledgeUnitId\":10,\"knowledgeUnitName\":\"绪论\",\"knowledgePointId\":11,\"knowledgePointName\":\"海洋概观\"}]',0)");
+        TeachingPlanTargetDesign.KnowledgePointItem kp = new TeachingPlanTargetDesign.KnowledgePointItem();
+        kp.setKnowledgeUnitId(10L);
+        kp.setKnowledgeUnitName("绪论");
+        kp.setKnowledgePointId(11L);
+        kp.setKnowledgePointName("海洋概观");
+        TeachingPlanTargetDesign updated = row(101L, "新知识目标");
+        updated.setKnowledgePoints(Collections.singletonList(kp));
+        save(updated);
+        assertEquals(0, jdbc.queryForObject("SELECT sysflag FROM t_csys_teaching_plan_target_design WHERE id=101", Integer.class));
+        assertEquals(2, jdbc.queryForObject("SELECT sysflag FROM t_csys_teaching_plan_target_design WHERE id=301", Integer.class));
+        assertEquals(2, jdbc.queryForObject("SELECT sysflag FROM t_csys_teaching_plan_target_design WHERE id=302", Integer.class));
+    }
 }

@@ -430,8 +430,11 @@ public class ExportServiceImpl implements ExportService {
             CourseChooseStatusModel model = new CourseChooseStatusModel(sourceCourse.getName(), sourceCourse.getCode());
             List<CourseChooseStatusVo> vos = statusBySource.getOrDefault(sourceCourseId, Collections.emptyList());
 
-            // 按(选用单位/选用专业类/选用专业)分组，聚合各学期学时(讲授+实践)
+            // 按(选用单位/选用专业类/选用专业)分组，聚合各学期学时(讲授+实践)或实践课目/实践项目时间安排(周/学时)
             LinkedHashMap<String, CourseSelectionRow> rowMap = new LinkedHashMap<>();
+            Map<String, double[]> weekHoursMap = new HashMap<>();
+            Map<String, double[]> unitHoursMap = new HashMap<>();
+            Map<String, double[]> plainHoursMap = new HashMap<>();
             for (CourseChooseStatusVo vo : vos) {
                 String unit = vo.getCollegeName() == null ? "" : vo.getCollegeName();
                 String category = vo.getCategoryName() == null ? "" : vo.getCategoryName();
@@ -442,14 +445,70 @@ public class ExportServiceImpl implements ExportService {
                 if (term == null || term < 1 || term > 8) {
                     continue;
                 }
+                int termIndex = term - 1;
                 double teachHours = vo.getTeachHours() == null ? 0.0 : vo.getTeachHours();
                 double practiceHours = vo.getPracticeHours() == null ? 0.0 : vo.getPracticeHours();
-                row.addTermHours(term - 1, teachHours + practiceHours);
+                double combinedHours = teachHours + practiceHours;
+                boolean isPractical = "2".equals(vo.getCourseType()) || "4".equals(vo.getCourseType());
+                if (combinedHours > 0) {
+                    row.addTermHours(termIndex, combinedHours);
+                    plainHoursMap.computeIfAbsent(key, k -> new double[8])[termIndex] += combinedHours;
+                } else if (isPractical) {
+                    double duration = (vo.getTimeWeek() != null && vo.getTimeWeek() > 0)
+                            ? vo.getTimeWeek()
+                            : (vo.getScheduleHours() != null && vo.getScheduleHours() > 0 ? vo.getScheduleHours() : 0.0);
+                    if (duration > 0) {
+                        row.addTermHours(termIndex, duration);
+                        if ("1".equals(vo.getUnit())) {
+                            weekHoursMap.computeIfAbsent(key, k -> new double[8])[termIndex] += duration;
+                        } else if ("2".equals(vo.getUnit())) {
+                            unitHoursMap.computeIfAbsent(key, k -> new double[8])[termIndex] += duration;
+                        } else {
+                            plainHoursMap.computeIfAbsent(key, k -> new double[8])[termIndex] += duration;
+                        }
+                    }
+                }
+            }
+            for (Map.Entry<String, CourseSelectionRow> entry : rowMap.entrySet()) {
+                String key = entry.getKey();
+                CourseSelectionRow row = entry.getValue();
+                double[] weeks = weekHoursMap.get(key);
+                double[] unitHours = unitHoursMap.get(key);
+                double[] plainHours = plainHoursMap.get(key);
+                if (weeks == null && unitHours == null) {
+                    continue;
+                }
+                for (int t = 0; t < 8; t++) {
+                    double w = weeks == null ? 0.0 : weeks[t];
+                    double uh = unitHours == null ? 0.0 : unitHours[t];
+                    double ph = plainHours == null ? 0.0 : plainHours[t];
+                    if (w <= 0 && uh <= 0) {
+                        continue;
+                    }
+                    List<String> parts = new ArrayList<>(3);
+                    if (w > 0) {
+                        parts.add(formatDurationNumber(w) + "周");
+                    }
+                    if (uh > 0) {
+                        parts.add(formatDurationNumber(uh) + "学时");
+                    }
+                    if (ph > 0) {
+                        parts.add(formatDurationNumber(ph));
+                    }
+                    row.setTermText(t, String.join("+", parts));
+                }
             }
             model.getRows().addAll(rowMap.values());
             models.add(model);
         }
         return models;
+    }
+
+    private String formatDurationNumber(double value) {
+        if (value == Math.rint(value) && !Double.isInfinite(value)) {
+            return String.valueOf((long) value);
+        }
+        return java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
     }
 
     @Override

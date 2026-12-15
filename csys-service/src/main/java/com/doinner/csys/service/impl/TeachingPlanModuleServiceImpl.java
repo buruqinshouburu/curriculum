@@ -2767,7 +2767,7 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
             fillKnowledgePointsFromJson(d);
             fillObjectiveIdsCompatibility(d);
         }
-        return list;
+        return deduplicateKnowledgeTargetDesigns(list);
     }
 
     @Override
@@ -2784,6 +2784,10 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
         prepareTargetDesignForWrite(design);
         UserUtils.reflash(design);
         teachingPlanTargetDesignMapper.insert(design);
+        if (design != null && "1".equals(design.getDesignTypeCode()) && design.getPlanId() != null && design.getId() != null) {
+            Set<String> savedPointKeys = collectKnowledgePointKeys(Collections.singletonList(design));
+            cleanupDuplicateKnowledgePointBindings(design.getPlanId(), Collections.singleton(design.getId()), savedPointKeys);
+        }
         return design.getId();
     }
 
@@ -2842,7 +2846,249 @@ public class TeachingPlanModuleServiceImpl implements TeachingPlanModuleService 
             }
             savedIds.add(row.getId());
         }
+        Set<String> savedPointKeys = collectKnowledgePointKeys(rows);
+        cleanupDuplicateKnowledgePointBindings(planId, new HashSet<>(savedIds), savedPointKeys);
         return savedIds;
+    }
+
+    /**
+     * 知识目标达成设计（designTypeCode=1）按知识点去重：
+     * 历史重复/脏数据导致同一知识点存在多条 sysflag=0 记录时，
+     * 优先保留已绑定课程目标且设计字段更完整、ID 更新的那一条，
+     * 从其余记录中剔除重叠知识点（无剩余知识点则省略该冗余记录）。
+     */
+    private List<TeachingPlanTargetDesign> deduplicateKnowledgeTargetDesigns(List<TeachingPlanTargetDesign> list) {
+        if (ObjectUtils.isEmpty(list) || list.size() <= 1) {
+            return list;
+        }
+        Map<String, String> nameToIdKey = buildKnowledgePointNameToIdKeyMap(list);
+        Map<String, Integer> winnerIndexByPointKey = new HashMap<>();
+        for (int i = 0; i < list.size(); i++) {
+            TeachingPlanTargetDesign row = list.get(i);
+            if (row == null || !"1".equals(row.getDesignTypeCode())) {
+                continue;
+            }
+            List<TeachingPlanTargetDesign.KnowledgePointItem> points = row.getKnowledgePoints();
+            if (ObjectUtils.isEmpty(points)) {
+                continue;
+            }
+            for (TeachingPlanTargetDesign.KnowledgePointItem point : points) {
+                String key = canonicalKnowledgePointKey(point, nameToIdKey);
+                if (key == null) {
+                    continue;
+                }
+                Integer currentIdx = winnerIndexByPointKey.get(key);
+                if (currentIdx == null || isBetterKnowledgeTargetDesign(row, i, list.get(currentIdx), currentIdx)) {
+                    winnerIndexByPointKey.put(key, i);
+                }
+            }
+        }
+        if (winnerIndexByPointKey.isEmpty()) {
+            return list;
+        }
+        List<TeachingPlanTargetDesign> result = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            TeachingPlanTargetDesign row = list.get(i);
+            if (row == null || !"1".equals(row.getDesignTypeCode()) || ObjectUtils.isEmpty(row.getKnowledgePoints())) {
+                result.add(row);
+                continue;
+            }
+            List<TeachingPlanTargetDesign.KnowledgePointItem> kept = new ArrayList<>();
+            boolean changed = false;
+            for (TeachingPlanTargetDesign.KnowledgePointItem point : row.getKnowledgePoints()) {
+                String key = canonicalKnowledgePointKey(point, nameToIdKey);
+                if (key == null || Integer.valueOf(i).equals(winnerIndexByPointKey.get(key))) {
+                    kept.add(point);
+                } else {
+                    changed = true;
+                }
+            }
+            if (kept.isEmpty()) {
+                continue;
+            }
+            if (changed) {
+                applyKnowledgePointsSnapshot(row, kept);
+            }
+            result.add(row);
+        }
+        return result;
+    }
+
+    /**
+     * 写库后清理同一教学计划下其他知识目标记录中与本次保存重叠的知识点绑定；
+     * 若其他历史记录剔除重叠知识点后不再包含任何知识点，则逻辑删除（sysflag=2）。
+     */
+    private void cleanupDuplicateKnowledgePointBindings(Long planId, Set<Long> savedIds, Set<String> savedPointKeys) {
+        if (planId == null || ObjectUtils.isEmpty(savedPointKeys)) {
+            return;
+        }
+        List<TeachingPlanTargetDesign> existingList =
+                teachingPlanTargetDesignMapper.selectByPlanSchemeAndType(planId, null, "1");
+        if (ObjectUtils.isEmpty(existingList)) {
+            return;
+        }
+        for (TeachingPlanTargetDesign existing : existingList) {
+            fillKnowledgePointsFromJson(existing);
+        }
+        Map<String, String> nameToIdKey = buildKnowledgePointNameToIdKeyMap(existingList);
+        Set<String> normalizedSavedKeys = new HashSet<>();
+        for (String rawKey : savedPointKeys) {
+            normalizedSavedKeys.add(rawKey);
+            if (rawKey != null && rawKey.startsWith("name:") && nameToIdKey.containsKey(rawKey)) {
+                normalizedSavedKeys.add(nameToIdKey.get(rawKey));
+            }
+        }
+        for (TeachingPlanTargetDesign existing : existingList) {
+            if (existing == null || existing.getId() == null
+                    || (savedIds != null && savedIds.contains(existing.getId()))
+                    || ObjectUtils.isEmpty(existing.getKnowledgePoints())) {
+                continue;
+            }
+            List<TeachingPlanTargetDesign.KnowledgePointItem> remaining = new ArrayList<>();
+            boolean overlapped = false;
+            for (TeachingPlanTargetDesign.KnowledgePointItem point : existing.getKnowledgePoints()) {
+                String canonicalKey = canonicalKnowledgePointKey(point, nameToIdKey);
+                String nameKey = knowledgePointNameKey(point);
+                if ((canonicalKey != null && normalizedSavedKeys.contains(canonicalKey))
+                        || (nameKey != null && normalizedSavedKeys.contains(nameKey))) {
+                    overlapped = true;
+                } else {
+                    remaining.add(point);
+                }
+            }
+            if (!overlapped) {
+                continue;
+            }
+            if (remaining.isEmpty()) {
+                teachingPlanTargetDesignMapper.deleteById(existing.getId());
+            } else {
+                applyKnowledgePointsSnapshot(existing, remaining);
+                existing.setKnowledgePointsJson(toKnowledgePointsJson(remaining));
+                UserUtils.reflash(existing);
+                teachingPlanTargetDesignMapper.updateById(existing);
+            }
+        }
+    }
+
+    private Set<String> collectKnowledgePointKeys(List<TeachingPlanTargetDesign> rows) {
+        Set<String> keys = new HashSet<>();
+        if (ObjectUtils.isEmpty(rows)) {
+            return keys;
+        }
+        for (TeachingPlanTargetDesign row : rows) {
+            if (row == null || !"1".equals(row.getDesignTypeCode())) {
+                continue;
+            }
+            List<TeachingPlanTargetDesign.KnowledgePointItem> points = row.getKnowledgePoints();
+            if (ObjectUtils.isEmpty(points)) {
+                if (row.getKnowledgePointId() != null) {
+                    keys.add("id:" + row.getKnowledgePointId());
+                }
+                if (StringUtils.isNotBlank(row.getKnowledgePointName())) {
+                    keys.add("name:" + StringUtils.trimToEmpty(row.getKnowledgeUnitName()) + "::"
+                            + row.getKnowledgePointName().trim());
+                }
+                continue;
+            }
+            for (TeachingPlanTargetDesign.KnowledgePointItem point : points) {
+                if (point == null) {
+                    continue;
+                }
+                if (point.getKnowledgePointId() != null) {
+                    keys.add("id:" + point.getKnowledgePointId());
+                }
+                String nameKey = knowledgePointNameKey(point);
+                if (nameKey != null) {
+                    keys.add(nameKey);
+                }
+            }
+        }
+        return keys;
+    }
+
+    private Map<String, String> buildKnowledgePointNameToIdKeyMap(List<TeachingPlanTargetDesign> rows) {
+        Map<String, String> map = new HashMap<>();
+        if (ObjectUtils.isEmpty(rows)) {
+            return map;
+        }
+        for (TeachingPlanTargetDesign row : rows) {
+            if (row == null || !"1".equals(row.getDesignTypeCode()) || ObjectUtils.isEmpty(row.getKnowledgePoints())) {
+                continue;
+            }
+            for (TeachingPlanTargetDesign.KnowledgePointItem point : row.getKnowledgePoints()) {
+                if (point != null && point.getKnowledgePointId() != null) {
+                    String nameKey = knowledgePointNameKey(point);
+                    if (nameKey != null) {
+                        map.putIfAbsent(nameKey, "id:" + point.getKnowledgePointId());
+                    }
+                }
+            }
+        }
+        return map;
+    }
+
+    private static String knowledgePointNameKey(TeachingPlanTargetDesign.KnowledgePointItem point) {
+        if (point == null || StringUtils.isBlank(point.getKnowledgePointName())) {
+            return null;
+        }
+        return "name:" + StringUtils.trimToEmpty(point.getKnowledgeUnitName()) + "::"
+                + point.getKnowledgePointName().trim();
+    }
+
+    private static String canonicalKnowledgePointKey(TeachingPlanTargetDesign.KnowledgePointItem point,
+                                                     Map<String, String> nameToIdKey) {
+        if (point == null) {
+            return null;
+        }
+        if (point.getKnowledgePointId() != null) {
+            return "id:" + point.getKnowledgePointId();
+        }
+        String nameKey = knowledgePointNameKey(point);
+        if (nameKey == null) {
+            return null;
+        }
+        return nameToIdKey.getOrDefault(nameKey, nameKey);
+    }
+
+    private static int scoreKnowledgeTargetDesign(TeachingPlanTargetDesign row) {
+        if (row == null) {
+            return -1;
+        }
+        boolean hasObjective = StringUtils.isNotBlank(row.getObjectiveText())
+                || row.getObjectiveId() != null
+                || !extractTargetDesignObjectiveIds(row).isEmpty();
+        int score = hasObjective ? 1000 : 0;
+        if (StringUtils.isNotBlank(row.getContentText())) score += 10;
+        if (StringUtils.isNotBlank(row.getTeachingLink())) score += 10;
+        if (StringUtils.isNotBlank(row.getTeachingMethod())) score += 10;
+        if (StringUtils.isNotBlank(row.getLearningMethod())) score += 10;
+        if (row.getHours() != null) score += 10;
+        return score;
+    }
+
+    private static boolean isBetterKnowledgeTargetDesign(TeachingPlanTargetDesign candidate, int candidateIdx,
+                                                         TeachingPlanTargetDesign current, int currentIdx) {
+        int candidateScore = scoreKnowledgeTargetDesign(candidate);
+        int currentScore = scoreKnowledgeTargetDesign(current);
+        if (candidateScore != currentScore) {
+            return candidateScore > currentScore;
+        }
+        long candidateId = candidate != null && candidate.getId() != null ? candidate.getId() : 0L;
+        long currentId = current != null && current.getId() != null ? current.getId() : 0L;
+        if (candidateId != currentId) {
+            return candidateId > currentId;
+        }
+        return candidateIdx > currentIdx;
+    }
+
+    private void applyKnowledgePointsSnapshot(TeachingPlanTargetDesign design,
+                                              List<TeachingPlanTargetDesign.KnowledgePointItem> points) {
+        design.setKnowledgePoints(points);
+        TeachingPlanTargetDesign.KnowledgePointItem first = ObjectUtils.isEmpty(points) ? null : points.get(0);
+        design.setKnowledgeUnitId(first == null ? null : first.getKnowledgeUnitId());
+        design.setKnowledgeUnitName(first == null ? null : first.getKnowledgeUnitName());
+        design.setKnowledgePointId(first == null ? null : first.getKnowledgePointId());
+        design.setKnowledgePointName(ObjectUtils.isEmpty(points) ? null : joinKnowledgePointNames(points));
     }
 
     @Override

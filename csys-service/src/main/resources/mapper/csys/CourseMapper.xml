@@ -2339,6 +2339,13 @@
                  inner join t_csys_std_major m on m.id = c.major_Id
                  inner join t_csys_course sc on sc.id = c.source_id
         where c.sysflag = 0
+          and not exists (
+              select 1
+              from t_csys_training_scheme_ref_course r
+              inner join t_csys_training_scheme ts on ts.id = r.scheme_id
+              where r.course_id = c.id
+                and ts.sysflag != 0
+          )
           and  c.source_id in
         <foreach item="id" collection="ids" open="(" separator="," close=")">
             #{id}
@@ -2350,7 +2357,14 @@
         SELECT c.source_id
         FROM t_csys_course c where c.major_Id = #{courseTemplateVo.majorId}
                                and c.version = #{courseTemplateVo.version}
-                               and sysflag = 0
+                               and c.sysflag = 0
+                               and not exists (
+                                   select 1
+                                   from t_csys_training_scheme_ref_course r
+                                   inner join t_csys_training_scheme ts on ts.id = r.scheme_id
+                                   where r.course_id = c.id
+                                     and ts.sysflag != 0
+                               )
                                and c.source_id in
         <foreach item="id" collection="courseTemplateVo.ids" open="(" separator="," close=")">
             #{id}
@@ -2502,7 +2516,17 @@
     </select>
 
     <select id="selectCourseBySourceId" resultMap="CourseResult">
-        select * from t_csys_course where source_id=#{id} and sysflag=0;
+        select c.*
+        from t_csys_course c
+        where c.source_id = #{id}
+          and c.sysflag = 0
+          and not exists (
+              select 1
+              from t_csys_training_scheme_ref_course r
+              inner join t_csys_training_scheme ts on ts.id = r.scheme_id
+              where r.course_id = c.id
+                and ts.sysflag != 0
+          )
     </select>
 
     <!-- 历史学年安排 6(贯穿4年)/7(多学期排课) 的课程id：课程表字段或关联表行命中其一 -->
@@ -2538,6 +2562,15 @@
             #{id}
         </foreach>
     </delete>
+
+    <select id="selectCopiedCourseIdsByIds" resultType="java.lang.Long">
+        select id from t_csys_course
+        where source_id is not null
+          and id in
+        <foreach item="id" collection="ids" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
 
     <update id="updateEnableFlag">
         update t_csys_course set enable_flag=#{enableFlag} where id=#{id}

@@ -52,7 +52,7 @@ public class TrainingController {
     /** 删除培养方案 */
     @ApiOperation("删除培养方案")
     @DeleteMapping("/scheme/{id}")
-    public Message deleteTrainingScheme(@PathVariable Long id){
+    public Message deleteTrainingScheme(@PathVariable("id") Long id){
         trainingService.deleteTrainingSchemeById(id);
         return Message.success();
     }
@@ -68,7 +68,7 @@ public class TrainingController {
     /** 删除培养方案-首页 */
     @ApiOperation("删除培养方案-首页")
     @DeleteMapping("/scheme/index/{id}")
-    public Message deleteTrainingSchemeIndex(@PathVariable Long id){
+    public Message deleteTrainingSchemeIndex(@PathVariable("id") Long id){
         trainingService.deleteTrainingSchemeIndex(id);
         return Message.success();
     }

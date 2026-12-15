@@ -482,30 +482,40 @@
         <result property="collegeName" column="college_name"/>
         <result property="categoryName" column="category_name"/>
         <result property="majorName" column="major_name"/>
+        <result property="courseType" column="course_type"/>
+        <result property="timeWeek" column="time_week"/>
+        <result property="unit" column="unit"/>
+        <result property="scheduleHours" column="schedule_hours"/>
     </resultMap>
 
     <!--
-        查询课程被选用情况(用于"课程被选用情况表"导出)。
-        入参为源课程ID集合；通过 source_id 定位被选用课程(c2)，c2 即被各培养方案引用排课的课程实例。
-        课程名称/编号取自源课程(cs)；选用单位(学院)/选用专业类/选用专业均取自排课所属培养方案(ts)的
-        college_id / category_id / major_id 关联字段；学期学时取自 c2 的排课记录(tcs)。
+        查询课程/实践训练课目/实践项目被选用情况(用于"被选用情况表"查看与导出)。
+        入参为源课程ID集合；通过 source_id 定位被选用实例(c2)，经 t_csys_training_scheme_ref_course
+        关联未删除培养方案(ts.sysflag = 0)，彻底排除已删除培养方案及其孤儿数据；
+        学期排课明细通过 left join 挂接未删除排课记录(tcs.sysflag = 0)。
     -->
     <select id="selectCourseChooseStatus" resultMap="CourseChooseStatusVoResult">
         select c2.source_id as source_course_id,
         cs.name as course_name,
         cs.code as course_code,
         c2.id as course_id,
-        tcs.scheme_id as scheme_id,
+        ts.id as scheme_id,
         tcs.term as term,
         tcs.teach_hours as teach_hours,
         tcs.practice_hours as practice_hours,
         cd.dept_name as college_name,
         tsc.name as category_name,
-        major_tab.name as major_name
+        major_tab.name as major_name,
+        coalesce(c2.type, cs.type) as course_type,
+        coalesce(c2.time_Week, cs.time_Week) as time_week,
+        coalesce(c2.unit, cs.unit) as unit,
+        coalesce(tcs.hours, c2.hours) as schedule_hours
         from t_csys_course c2
+        inner join t_csys_training_scheme_ref_course tsrc on tsrc.course_id = c2.id
+        inner join t_csys_training_scheme ts on ts.id = tsrc.scheme_id and ts.sysflag = 0
         left join t_csys_course cs on cs.id = c2.source_id
-        left join t_csys_training_scheme_course_schedule tcs on tcs.course_id = c2.id
-        left join t_csys_training_scheme ts on ts.id = tcs.scheme_id
+        left join t_csys_training_scheme_course_schedule tcs
+            on tcs.course_id = c2.id and tcs.scheme_id = ts.id and tcs.sysflag = 0
         left join sys_dept cd on cd.dept_id = ts.college_id and cd.del_flag = 0
         left join t_csys_std_major tsc on tsc.id = ts.major_id
         left join (select group_concat(m.name separator '、') as name,srm.scheme_id from t_csys_std_major m inner join
@@ -536,7 +546,7 @@
                sm.name              as major_name,
                cat.name             as category_name
         from t_csys_course c2
-        inner join t_csys_training_scheme_course_schedule tcs on tcs.course_id = c2.id
+        inner join t_csys_training_scheme_course_schedule tcs on tcs.course_id = c2.id and tcs.sysflag = 0
         inner join t_csys_training_scheme ts on ts.id = tcs.scheme_id and ts.sysflag = 0
         left join t_csys_std_major sm on sm.id = ts.major_id
         left join t_csys_training_scheme_category cat on cat.id = ts.category_id
@@ -570,9 +580,34 @@
     <select id="selectQuoteCourseIdsBySourceAndScheme" resultType="java.lang.Long">
         select distinct c2.id
         from t_csys_course c2
-        inner join t_csys_training_scheme_course_schedule tcs on tcs.course_id = c2.id
+        inner join t_csys_training_scheme_course_schedule tcs on tcs.course_id = c2.id and tcs.sysflag = 0
+        inner join t_csys_training_scheme ts on ts.id = tcs.scheme_id and ts.sysflag = 0
         where c2.source_id = #{sourceCourseId}
           and c2.sysflag = 0
           and tcs.scheme_id = #{schemeId}
+    </select>
+
+    <update id="softDeleteBySchemeId">
+        update t_csys_training_scheme_course_schedule
+        set sysflag = 2
+        where scheme_id = #{schemeId}
+          and sysflag = 0
+    </update>
+
+    <update id="softDeleteByCourseIds">
+        update t_csys_training_scheme_course_schedule
+        set sysflag = 2
+        where sysflag = 0
+          and course_id in
+        <foreach item="courseId" collection="ids" open="(" separator="," close=")">
+            #{courseId}
+        </foreach>
+    </update>
+
+    <select id="selectCourseIdsBySchemeId" resultType="java.lang.Long">
+        select distinct course_id
+        from t_csys_training_scheme_course_schedule
+        where scheme_id = #{schemeId}
+          and course_id is not null
     </select>
 </mapper>

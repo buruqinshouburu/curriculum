@@ -45,6 +45,18 @@ public class CourseChooseStatusVo {
     /** 选用专业 */
     private String majorName;
 
+    /** 课程类型(1普通 2实践训练课目 3实验 4实践项目) */
+    private String courseType;
+
+    /** 时间安排数值(实践训练课目/实践项目) */
+    private Double timeWeek;
+
+    /** 时间单位(1周 2学时) */
+    private String unit;
+
+    /** 排课总学时 */
+    private Double scheduleHours;
+
     public Long getSourceCourseId() {
         return sourceCourseId;
     }
@@ -131,5 +143,37 @@ public class CourseChooseStatusVo {
 
     public void setMajorName(String majorName) {
         this.majorName = majorName;
+    }
+
+    public String getCourseType() {
+        return courseType;
+    }
+
+    public void setCourseType(String courseType) {
+        this.courseType = courseType;
+    }
+
+    public Double getTimeWeek() {
+        return timeWeek;
+    }
+
+    public void setTimeWeek(Double timeWeek) {
+        this.timeWeek = timeWeek;
+    }
+
+    public String getUnit() {
+        return unit;
+    }
+
+    public void setUnit(String unit) {
+        this.unit = unit;
+    }
+
+    public Double getScheduleHours() {
+        return scheduleHours;
+    }
+
+    public void setScheduleHours(Double scheduleHours) {
+        this.scheduleHours = scheduleHours;
     }
 }

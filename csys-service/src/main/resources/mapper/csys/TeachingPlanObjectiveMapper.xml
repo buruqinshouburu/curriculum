@@ -188,7 +188,7 @@
         SELECT ts.major_id AS id,
                sm.name     AS name
         FROM t_csys_course c2
-        INNER JOIN t_csys_training_scheme_course_schedule tcs ON tcs.course_id = c2.id
+        INNER JOIN t_csys_training_scheme_course_schedule tcs ON tcs.course_id = c2.id AND tcs.sysflag = 0
         INNER JOIN t_csys_training_scheme ts ON ts.id = tcs.scheme_id AND ts.sysflag = 0
         LEFT JOIN t_csys_std_major sm ON sm.id = ts.major_id
         WHERE c2.source_id = #{courseId}
