@@ -69,8 +69,6 @@ public class CourseServiceImpl implements CourseService {
     @Resource
     private CourseRefGraduationMapper courseRefGraduationMapper;
     @Resource
-    private SchemeCourseRefGraduationMapper schemeCourseRefGraduationMapper;
-    @Resource
     private RemoteKgService remoteKgService;
     @Resource
     private StandardGraduationMapper standardGraduationMapper;
@@ -139,14 +137,9 @@ public class CourseServiceImpl implements CourseService {
         recordInvokeCourseDeleteLog(courses);
         //删除关联知识单元、毕业要求、课程排课安排
         courseRefKnowledgeUnitMapper.deleteByCourseIds(ids);
-        if (courseRefGraduationMapper != null) {
-            courseRefGraduationMapper.deleteCourseRefGraduationByCourseIds(ids.toArray(new Long[0]));
-        }
+        courseRefGraduationMapper.deleteCourseRefGraduationByCourseIds(ids.toArray(new Long[0]));
         if (courseScheduleMapper != null) {
             courseScheduleMapper.deleteByCourseIds(ids);
-        }
-        if (schemeCourseRefGraduationMapper != null) {
-            schemeCourseRefGraduationMapper.deleteByQuoteCourseIds(ids);
         }
         //删除课程关联培养方案以及课表
         trainingSchemeCourseScheduleMapper.deleteByCourseIds(ids);

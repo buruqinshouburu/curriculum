@@ -139,17 +139,4 @@
     <update id="deleteById">
         UPDATE t_csys_scheme_course_ref_graduation SET sysflag = 2 WHERE id = #{id}
     </update>
-
-    <update id="deleteBySchemeId">
-        UPDATE t_csys_scheme_course_ref_graduation SET sysflag = 2 WHERE scheme_id = #{schemeId} AND sysflag = 0
-    </update>
-
-    <update id="deleteByQuoteCourseIds">
-        UPDATE t_csys_scheme_course_ref_graduation SET sysflag = 2
-        WHERE sysflag = 0
-          AND quote_course_id IN
-        <foreach item="courseId" collection="courseIds" open="(" separator="," close=")">
-            #{courseId}
-        </foreach>
-    </update>
 </mapper>

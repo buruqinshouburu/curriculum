@@ -2,19 +2,33 @@ package com.doinner.csys;
 
 import com.doinner.csys.dao.CourseMapper;
 import com.doinner.csys.dao.CourseInvokeDeleteLogMapper;
+import com.doinner.csys.dao.CourseRefGraduationMapper;
 import com.doinner.csys.dao.CourseRefKnowledgeUnitMapper;
 import com.doinner.csys.dao.TrainingSchemeCourseScheduleMapper;
 import com.doinner.csys.dao.TrainingSchemeMapper;
 import com.doinner.csys.dao.TrainingSchemeRefCourseMapper;
 import com.doinner.csys.domain.Course;
+import com.doinner.csys.domain.CourseRefGraduation;
 import com.doinner.csys.domain.TrainingSchemeRefCourse;
+import com.doinner.csys.domain.vo.CourseBoundGraduationVo;
 import com.doinner.csys.domain.vo.TrainingSchemeVo;
 import com.doinner.csys.permission.CoursePermissionService;
 import com.doinner.csys.service.impl.CourseServiceImpl;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.io.Resources;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Collections;
 
@@ -44,6 +58,7 @@ class CourseDeletionDiagnosisTest {
         ReflectionTestUtils.setField(service, "trainingSchemeRefCourseMapper", references);
         ReflectionTestUtils.setField(service, "trainingSchemeMapper", schemes);
         ReflectionTestUtils.setField(service, "courseRefKnowledgeUnitMapper", knowledge);
+        ReflectionTestUtils.setField(service, "courseRefGraduationMapper", mock(CourseRefGraduationMapper.class));
         ReflectionTestUtils.setField(service, "courseInvokeDeleteLogMapper", deletionLogs);
         ReflectionTestUtils.setField(service, "trainingSchemeCourseScheduleMapper", schedules);
         ReflectionTestUtils.setField(service, "coursePermissions", mock(CoursePermissionService.class));
@@ -121,6 +136,48 @@ class CourseDeletionDiagnosisTest {
         verify(courses).deleteCourseByIds(Collections.singletonList(1L));
         verify(knowledge).deleteByCourseIds(Collections.singletonList(1L));
         verifyNoInteractions(references, schemes);
+    }
+
+    @Test
+    void bindingAndRemovingInvokedCoursesOnlyRequiresTheActiveGraduationTable() throws Exception {
+        UnpooledDataSource db = new UnpooledDataSource("org.h2.Driver",
+                "jdbc:h2:mem:course_binding_delete;MODE=MySQL", "sa", "");
+        Configuration config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
+        config.getTypeAliasRegistry().registerAlias(CourseRefGraduation.class);
+        // 两个 Mapper 都注册，但只建实际绑定表，避免因测试中缺少注入而漏掉错误的清理调用。
+        for (String name : Arrays.asList("CourseRefGraduationMapper", "SchemeCourseRefGraduationMapper")) {
+            String path = "mapper/csys/" + name + ".xml";
+            try (InputStream xml = Resources.getResourceAsStream(path)) {
+                new XMLMapperBuilder(xml, config, path, config.getSqlFragments()).parse();
+            }
+        }
+        try (SqlSession session = new SqlSessionFactoryBuilder().build(config).openSession();
+             Statement sql = session.getConnection().createStatement()) {
+            for (Field field : CourseServiceImpl.class.getDeclaredFields()) {
+                if (config.hasMapper(field.getType())) {
+                    ReflectionTestUtils.setField(service, field.getName(), session.getMapper(field.getType()));
+                }
+            }
+            sql.execute("CREATE TABLE t_csys_course(id BIGINT PRIMARY KEY, sysflag INT DEFAULT 0)");
+            sql.execute("INSERT INTO t_csys_course(id) VALUES (1),(3),(4)");
+            sql.execute("CREATE TABLE t_csys_course_ref_graduation(course_id BIGINT, graduation_id BIGINT,"
+                    + "course_target_id BIGINT, college_id BIGINT, category_id BIGINT, major_id BIGINT)");
+            sql.execute("INSERT INTO t_csys_course_ref_graduation(course_id, graduation_id) VALUES (1,91),(4,92)");
+            CourseBoundGraduationVo binding = new CourseBoundGraduationVo();
+            binding.setCourseId(3L);
+            binding.setGraduationIds(Arrays.asList(91L, 92L));
+            assertEquals(200, service.boundGraduation(binding).getCode());
+            assertEquals(binding.getGraduationIds(), service.courseGraduation(3L).get("graduationIds"));
+
+            Course copy = course(3L, "Invoked");
+            copy.setSourceId(1L);
+            when(courses.selectCoursesByIds(Collections.singletonList(3L))).thenReturn(Collections.singletonList(copy));
+            service.removeInvokeCourse(Collections.singletonList(3L));
+            verify(courses).removeCourseByIds(Collections.singletonList(3L));
+            assertTrue(service.courseGraduation(3L).get("graduationIds").isEmpty());
+            assertEquals(Collections.singletonList(91L), service.courseGraduation(1L).get("graduationIds"));
+            assertEquals(Collections.singletonList(92L), service.courseGraduation(4L).get("graduationIds"));
+        }
     }
 
     @Test

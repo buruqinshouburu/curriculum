@@ -163,7 +163,7 @@ class SchemeDeleteAndChooseStatusTest {
         TrainingSchemeCourseScheduleMapper scheduleMapper = mock(TrainingSchemeCourseScheduleMapper.class);
         CourseMapper courseMapper = mock(CourseMapper.class);
         CourseRefKnowledgeUnitMapper courseRefKuMapper = mock(CourseRefKnowledgeUnitMapper.class);
-        SchemeCourseRefGraduationMapper schemeCourseRefGradMapper = mock(SchemeCourseRefGraduationMapper.class);
+        CourseRefGraduationMapper bindings = mock(CourseRefGraduationMapper.class);
         SchemeDetailMapper schemeDetailMapper = mock(SchemeDetailMapper.class);
         StandardGraduationMapper gradMapper = mock(StandardGraduationMapper.class);
         StandardCultivationTargetMapper targetMapper = mock(StandardCultivationTargetMapper.class);
@@ -174,7 +174,7 @@ class SchemeDeleteAndChooseStatusTest {
         ReflectionTestUtils.setField(service, "trainingSchemeCourseScheduleMapper", scheduleMapper);
         ReflectionTestUtils.setField(service, "courseMapper", courseMapper);
         ReflectionTestUtils.setField(service, "courseRefKnowledgeUnitMapper", courseRefKuMapper);
-        ReflectionTestUtils.setField(service, "schemeCourseRefGraduationMapper", schemeCourseRefGradMapper);
+        ReflectionTestUtils.setField(service, "courseRefGraduationMapper", bindings);
         ReflectionTestUtils.setField(service, "schemeDetailMapper", schemeDetailMapper);
         ReflectionTestUtils.setField(service, "standardGraduationMapper", gradMapper);
         ReflectionTestUtils.setField(service, "standardCultivationTargetMapper", targetMapper);
@@ -205,16 +205,15 @@ class SchemeDeleteAndChooseStatusTest {
         List<Long> expectedCopied = Arrays.asList(201L, 202L);
         // 验证仅做逻辑删除（sysflag = 2）
         verify(scheduleMapper).softDeleteByCourseIds(expectedCopied);
-        verify(schemeCourseRefGradMapper).deleteByQuoteCourseIds(expectedCopied);
         verify(courseMapper).deleteCourseByIds(expectedCopied);
         verify(scheduleMapper).softDeleteBySchemeId(88L);
-        verify(schemeCourseRefGradMapper).deleteBySchemeId(88L);
         verify(targetMapper).softDeleteStandardCultivationTargetBySchemeId(88L);
         verify(gradMapper).softDeleteStandardGraduationBySchemeId(88L);
         verify(schemeMapper).deleteTrainingScheme(88L);
 
         // 验证不物理删除任何表及中间关联表（保留可恢复性）
         verify(courseMapper, never()).removeCourseByIds(anyList());
+        verifyNoInteractions(bindings);
         verify(courseRefKuMapper, never()).deleteByCourseIds(anyList());
         verify(refCourseMapper, never()).deleteTrainingSchemeRefCourseByCourseIds(anyList());
         verify(refCourseMapper, never()).deleteTrainingSchemeRefCourseBySchemeId(anyLong());

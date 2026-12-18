@@ -8,7 +8,8 @@
 --   2. 仅处理复制出来的课程（source_id IS NOT NULL 且 sysflag = 0 且不关联任何有效培养方案），绝不影响课程库源课程。
 --   3. 仅处理属于已删除/不存在培养方案的毕业要求（scheme_Id IS NOT NULL）与培养目标（training_scheme_id IS NOT NULL），绝不影响标准总库数据。
 --   4. 不改动 t_csys_teaching_plan_* 表（知识目标设计可能跨方案共享，查询与导出已按 ts.sysflag = 0 过滤）。
---   5. 幂等可执行：重复执行不会产生副作用。
+--   5. 课程毕业要求绑定保留在 t_csys_course_ref_graduation，随课程恢复，无需清理历史快照表。
+--   6. 幂等可执行：重复执行不会产生副作用。
 --
 -- 执行建议：
 --   第一步：先单独执行【一、存量孤立数据检查（只读）】确认数量与明细；
@@ -46,20 +47,14 @@ LEFT JOIN t_csys_training_scheme ts ON ts.id = s.scheme_id
 WHERE s.sysflag = 0
   AND (ts.id IS NULL OR ts.sysflag != 0)
 UNION ALL
-SELECT '3. 已删方案课程毕业要求快照 (t_csys_scheme_course_ref_graduation)', COUNT(*)
-FROM t_csys_scheme_course_ref_graduation scrg
-LEFT JOIN t_csys_training_scheme ts ON ts.id = scrg.scheme_id
-WHERE scrg.sysflag = 0
-  AND (ts.id IS NULL OR ts.sysflag != 0)
-UNION ALL
-SELECT '4. 孤立复制毕业要求 (t_csys_std_graduation)', COUNT(*)
+SELECT '3. 孤立复制毕业要求 (t_csys_std_graduation)', COUNT(*)
 FROM t_csys_std_graduation g
 LEFT JOIN t_csys_training_scheme ts ON ts.id = g.scheme_Id
 WHERE g.scheme_Id IS NOT NULL
   AND g.sysflag = 0
   AND (ts.id IS NULL OR ts.sysflag != 0)
 UNION ALL
-SELECT '5. 孤立培养目标 (t_csys_std_cultivation_target)', COUNT(*)
+SELECT '4. 孤立培养目标 (t_csys_std_cultivation_target)', COUNT(*)
 FROM t_csys_std_cultivation_target ct
 LEFT JOIN t_csys_training_scheme ts ON ts.id = ct.training_scheme_id
 WHERE ct.training_scheme_id IS NOT NULL
@@ -155,26 +150,14 @@ SET s.sysflag = 2
 WHERE s.sysflag = 0
   AND (ts.id IS NULL OR ts.sysflag != 0);
 
--- 2.3 逻辑删除已删方案/孤立复制课程的课程毕业要求快照
-UPDATE t_csys_scheme_course_ref_graduation scrg
-INNER JOIN tmp_orphan_course_ids t ON t.course_id = scrg.quote_course_id
-SET scrg.sysflag = 2
-WHERE scrg.sysflag = 0;
-
-UPDATE t_csys_scheme_course_ref_graduation scrg
-LEFT JOIN t_csys_training_scheme ts ON ts.id = scrg.scheme_id
-SET scrg.sysflag = 2
-WHERE scrg.sysflag = 0
-  AND (ts.id IS NULL OR ts.sysflag != 0);
-
--- 2.4 逻辑删除孤立复制课程本身（严格限定 source_id IS NOT NULL）
+-- 2.3 逻辑删除孤立复制课程本身（严格限定 source_id IS NOT NULL）
 UPDATE t_csys_course c
 INNER JOIN tmp_orphan_course_ids t ON t.course_id = c.id
 SET c.sysflag = 2
 WHERE c.source_id IS NOT NULL
   AND c.sysflag = 0;
 
--- 2.5 逻辑删除孤立复制毕业要求（严格限定 scheme_Id IS NOT NULL）
+-- 2.4 逻辑删除孤立复制毕业要求（严格限定 scheme_Id IS NOT NULL）
 UPDATE t_csys_std_graduation g
 LEFT JOIN t_csys_training_scheme ts ON ts.id = g.scheme_Id
 SET g.sysflag = 2
@@ -182,7 +165,7 @@ WHERE g.scheme_Id IS NOT NULL
   AND g.sysflag = 0
   AND (ts.id IS NULL OR ts.sysflag != 0);
 
--- 2.6 逻辑删除孤立培养目标（严格限定 training_scheme_id IS NOT NULL）
+-- 2.5 逻辑删除孤立培养目标（严格限定 training_scheme_id IS NOT NULL）
 UPDATE t_csys_std_cultivation_target ct
 LEFT JOIN t_csys_training_scheme ts ON ts.id = ct.training_scheme_id
 SET ct.sysflag = 2
@@ -219,12 +202,6 @@ LEFT JOIN t_csys_training_scheme ts ON ts.id = s.scheme_id
 WHERE s.sysflag = 0
   AND (ts.id IS NULL OR ts.sysflag != 0)
 UNION ALL
-SELECT '已删方案有效课程毕业要求快照剩余', COUNT(*)
-FROM t_csys_scheme_course_ref_graduation scrg
-LEFT JOIN t_csys_training_scheme ts ON ts.id = scrg.scheme_id
-WHERE scrg.sysflag = 0
-  AND (ts.id IS NULL OR ts.sysflag != 0)
-UNION ALL
 SELECT '孤立有效复制毕业要求剩余', COUNT(*)
 FROM t_csys_std_graduation g
 LEFT JOIN t_csys_training_scheme ts ON ts.id = g.scheme_Id
@@ -252,7 +229,6 @@ INNER JOIN t_csys_training_scheme_ref_course r ON r.course_id = c.id
 SET c.sysflag = 0
 WHERE r.scheme_id = <SCHEME_ID> AND c.source_id IS NOT NULL AND c.sysflag = 2;
 UPDATE t_csys_training_scheme_course_schedule SET sysflag = 0 WHERE scheme_id = <SCHEME_ID> AND sysflag = 2;
-UPDATE t_csys_scheme_course_ref_graduation SET sysflag = 0 WHERE scheme_id = <SCHEME_ID> AND sysflag = 2;
 UPDATE t_csys_std_graduation SET sysflag = 0 WHERE scheme_Id = <SCHEME_ID> AND sysflag = 2;
 UPDATE t_csys_std_cultivation_target SET sysflag = 0 WHERE training_scheme_id = <SCHEME_ID> AND sysflag = 2;
 COMMIT;

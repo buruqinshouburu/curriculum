@@ -110,8 +110,6 @@ public class TrainingServiceImpl implements TrainingService {
     @Resource
     private CourseRefKnowledgeUnitMapper courseRefKnowledgeUnitMapper;
     @Resource
-    private SchemeCourseRefGraduationMapper schemeCourseRefGraduationMapper;
-    @Resource
     private StandardService stdService;
 
 
@@ -588,23 +586,17 @@ public class TrainingServiceImpl implements TrainingService {
                 }
             }
         }
-        // 方案B（逻辑删除）：仅对复制出来的调用课程（source_id 非空）及其排课/快照置 sysflag = 2，
-        // 保留中间关联表以便误删培养方案时可按 sysflag = 0 恢复，同时严禁影响课程库源课程。
+        // 方案B（逻辑删除）：仅对复制出来的调用课程（source_id 非空）及其排课置 sysflag = 2，
+        // 保留课程与毕业要求等关联，恢复方案及调用课程时可继续使用，严禁影响课程库源课程。
         if (!linkedCourseIds.isEmpty()) {
             List<Long> copiedCourseIds = courseMapper.selectCopiedCourseIdsByIds(new ArrayList<>(linkedCourseIds));
             if (ObjectUtils.isNotEmpty(copiedCourseIds)) {
                 trainingSchemeCourseScheduleMapper.softDeleteByCourseIds(copiedCourseIds);
-                if (schemeCourseRefGraduationMapper != null) {
-                    schemeCourseRefGraduationMapper.deleteByQuoteCourseIds(copiedCourseIds);
-                }
                 courseMapper.deleteCourseByIds(copiedCourseIds);
             }
         }
-        // 按 scheme_id 对排课、课程毕业要求快照、培养目标、复制的毕业要求统一逻辑删除（sysflag = 2）
+        // 按 scheme_id 对排课、培养目标、复制的毕业要求统一逻辑删除（sysflag = 2）
         trainingSchemeCourseScheduleMapper.softDeleteBySchemeId(id);
-        if (schemeCourseRefGraduationMapper != null) {
-            schemeCourseRefGraduationMapper.deleteBySchemeId(id);
-        }
         standardCultivationTargetMapper.softDeleteStandardCultivationTargetBySchemeId(id);
         standardGraduationMapper.softDeleteStandardGraduationBySchemeId(id);
         return trainingSchemeMapper.deleteTrainingScheme(id);
